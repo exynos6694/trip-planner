@@ -68,6 +68,7 @@ import { todayHours } from './PlaceCard';
 import FillDayDialog from './FillDayDialog';
 import TabelogButton from './TabelogButton';
 import NaverBlogButton from './NaverBlogButton';
+import GrokCheck from './GrokCheck';
 
 const WISH = 'container:wish';
 const dayCid = (i: number) => `container:day:${i}`;
@@ -396,6 +397,7 @@ const DaySection = memo(function DaySection({
               </button>
             )}
           </div>
+          <GrokCheck trip={trip} index={index} />
           {noteOpen && (
             <div className="px-3 py-2 pl-16">
               <textarea

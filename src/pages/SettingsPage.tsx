@@ -6,7 +6,7 @@ import { DEFAULT_MODELS, engineOf, mapsKeyOf, toast, useApp, useMaps, usingServe
 import { G_SKU_LABEL, loadGoogleServer, useGServer, type GSku } from '../lib/gquota';
 import { nav } from '../hooks/useHash';
 import { CUSTOM_PRESETS, listModels, PROVIDER_META, runAI, usingServerAI } from '../lib/ai';
-import { inviteLink, rename, useSync } from '../lib/sync';
+import { inviteLink, rename, serverFetch, useSync } from '../lib/sync';
 import { getMe } from '../lib/me';
 import { exportTripsJSON, parseImportFile, settingsLink } from '../lib/exporters';
 import { CURRENCIES, MODE_META, copyText, clsx } from '../lib/utils';
@@ -86,6 +86,45 @@ function GoogleUsage({ status }: { status: string | null }) {
   );
 }
 
+/** 서버의 Grok(xAI) 연결 상태와 이번 달 쓴 금액 */
+function GrokUsage() {
+  const [u, setU] = useState<{ model: string; usd: number; cap: number; calls: number } | null>(null);
+  useEffect(() => {
+    serverFetch('/api/grok/usage')
+      .then((r) => (r.ok ? r.json() : null))
+      .then(setU)
+      .catch(() => setU(null));
+  }, []);
+  const pct = u && u.cap ? Math.min(100, (u.usd / u.cap) * 100) : 0;
+  return (
+    <div>
+      <div className="flex items-baseline justify-between gap-3">
+        <p className="text-sm font-semibold">Grok (xAI) 실시간 검색</p>
+        <span className="flex items-center gap-1 text-xs text-emerald-600">
+          <CheckCircle2 size={13} /> 서버에 연결됨{u ? ` · ${u.model}` : ''}
+        </span>
+      </div>
+      <p className="mt-1 text-xs text-slate-500">
+        일정의 'Grok 현장 체크'와 여행 비서의 'Grok 실시간 검색'에 쓰여요. X 게시물과 웹을 찾아보고 출처를 붙여 답해요.
+      </p>
+      {u && (
+        <div className="mt-2">
+          <div className="flex justify-between text-xs text-slate-500">
+            <span>이번 달 {u.calls}회 사용</span>
+            <span className="tabular-nums">
+              ${u.usd.toFixed(2)} / ${u.cap}
+            </span>
+          </div>
+          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+            <div className={clsx('h-full rounded-full', pct >= 90 ? 'bg-rose-500' : 'bg-slate-900 dark:bg-slate-100')} style={{ width: `${pct}%` }} />
+          </div>
+          <p className="mt-1 text-[11px] text-slate-400">한도에 닿으면 다음 달까지 Grok 기능이 멈춰요 (서버 설정 GROK_MONTHLY_USD).</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Section({ title, desc, children }: { title: string; desc?: React.ReactNode; children: React.ReactNode }) {
   return (
     <section className="card p-5">
@@ -122,6 +161,7 @@ export default function SettingsPage() {
   const [invite, setInvite] = useState<{ link: string; qr: string | null } | null>(null);
   const sync = useSync();
   const shared = sync.mode === 'shared';
+  const grokOn = sync.grok;
   const [myName, setMyName] = useState(getMe().name);
   const serverAI = usingServerAI(settings);
   const [installEvt, setInstallEvt] = useState<BIPEvent | null>(null);
@@ -446,6 +486,12 @@ export default function SettingsPage() {
             )}
           </div>
         </Section>
+
+        {grokOn && (
+          <Section title="Grok">
+            <GrokUsage />
+          </Section>
+        )}
 
         <Section title="기본값">
           <div className="grid gap-3 sm:grid-cols-2">

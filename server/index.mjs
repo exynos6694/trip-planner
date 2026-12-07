@@ -4,10 +4,12 @@
  * - 동시에 고친 경우 버전을 비교해 409를 돌려주고, 브라우저가 합친 뒤 다시 보낸다.
  * - BAZE AI 요청을 대신 보내 준다 (키는 서버에만 있음).
  * - 함께 쓰는 구글 지도 키를 입장한 사람에게 나눠 주고, 매달 무료 사용량을 넘지 않게 건수를 센다.
+ * - xAI Grok 요청(X·웹 실시간 검색)을 대신 보내 주고, 매달 쓴 금액이 한도를 넘지 않게 막는다.
  * - 빌드된 웹앱(dist/)을 그대로 서빙한다.
  *
  * 환경 변수 (.env 파일도 읽음): PORT, HOST, ACCESS_CODE, BAZE_API_KEY, BAZE_BASE, AI_MODEL, DATA_DIR, DIST_DIR,
- *   GOOGLE_MAPS_KEY, GOOGLE_CAPS (예: "text=500,details=500")
+ *   GOOGLE_MAPS_KEY, GOOGLE_CAPS (예: "text=500,details=500"),
+ *   XAI_API_KEY, XAI_BASE, GROK_MODEL (기본 grok-4.7), GROK_MONTHLY_USD (기본 5)
  */
 import http from 'node:http';
 import fs from 'node:fs';
@@ -37,6 +39,10 @@ const BAZE_KEY = process.env.BAZE_API_KEY || '';
 const BAZE_BASE = (process.env.BAZE_BASE || 'https://factchat-cloud.mindlogic.ai/v1/gateway').replace(/\/+$/, '');
 const AI_MODEL = process.env.AI_MODEL || 'claude-sonnet-5-5';
 const GOOGLE_KEY = process.env.GOOGLE_MAPS_KEY || '';
+const XAI_KEY = process.env.XAI_API_KEY || '';
+const XAI_BASE = (process.env.XAI_BASE || 'https://api.x.ai/v1').replace(/\/+$/, '');
+const GROK_MODEL = process.env.GROK_MODEL || 'grok-4.7';
+const GROK_CAP_USD = Math.max(0, Number(process.env.GROK_MONTHLY_USD ?? 5) || 0);
 
 /* ---------------- 저장소 ---------------- */
 
@@ -290,6 +296,110 @@ const saveUsage = () => {
       .catch((e) => console.error('usage save failed', e));
   }, 500);
 };
+/* ---------------- Grok (xAI) ---------------- */
+// 화면에서 보낸 글에 서버가 검색 도구를 붙여 xAI Responses API로 보낸다. 모델·도구·횟수는 서버가 정한다.
+// 매 요청의 토큰·검색 비용을 계산해 이번 달 합계가 GROK_MONTHLY_USD를 넘으면 더 보내지 않는다.
+const GROK_PRICE = (m) => (/^grok-4\.(3|20)/.test(m) ? { in: 1.25, out: 2.5 } : { in: 2, out: 6 }); // $/100만 토큰
+const grokUsage = () => {
+  const u = usageNow();
+  u.grok ??= { usd: 0, calls: 0 };
+  return u.grok;
+};
+let grokInflight = 0;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const clip = (v, n) => String(v ?? '').slice(0, n);
+
+const grokCost = (r, chars) => {
+  const u = r?.usage || {};
+  const p = GROK_PRICE(GROK_MODEL);
+  const tin = Number(u.input_tokens ?? u.prompt_tokens) || Math.ceil(chars / 2);
+  const tout = Number(u.output_tokens ?? u.completion_tokens) || 2000;
+  const t = u.server_side_tool_usage_details || {};
+  const tools = (Number(t.x_posts_fetched) || 0) * 0.005 + (Number(t.x_users_fetched) || 0) * 0.01 + (Number(t.web_search_calls) || 0) * 0.005;
+  return (tin * p.in + tout * p.out) / 1e6 + tools;
+};
+
+const handleGrok = async (req, res) => {
+  if (!XAI_KEY) return json(res, 503, { error: '서버에 Grok(xAI) 키가 설정되어 있지 않아요.' });
+  const g = grokUsage();
+  if (g.usd >= GROK_CAP_USD) return json(res, 429, { error: `이번 달 Grok 사용 한도($${GROK_CAP_USD})를 다 썼어요.`, usd: g.usd, cap: GROK_CAP_USD });
+  if (grokInflight >= 3) return json(res, 429, { error: 'Grok이 다른 요청을 처리 중이에요. 잠시 뒤 다시 시도해 주세요.' });
+
+  const body = JSON.parse((await readBody(req, 200e3)).toString('utf8') || '{}');
+  const mode = body.mode === 'check' ? 'check' : 'chat';
+  const msgs = (Array.isArray(body.messages) ? body.messages : [])
+    .slice(-16)
+    .filter((m) => m && (m.role === 'user' || m.role === 'assistant'))
+    .map((m) => ({ role: m.role, content: clip(m.content, 8000) }));
+  if (!msgs.length) return json(res, 400, { error: 'empty' });
+  const search = body.search || {};
+  const tools = [];
+  if (search.x !== false) {
+    const x = { type: 'x_search' };
+    if (DATE_RE.test(search.from || '')) x.from_date = search.from;
+    if (DATE_RE.test(search.to || '')) x.to_date = search.to;
+    tools.push(x);
+  }
+  if (search.web !== false) tools.push({ type: 'web_search' });
+
+  const payload = {
+    model: GROK_MODEL,
+    input: [{ role: 'system', content: clip(body.system, 20000) }, ...msgs],
+    tools,
+    max_turns: mode === 'check' ? 4 : 3,
+    max_output_tokens: 8000,
+  };
+  // 일정 점검은 JSON으로 받으므로 본문에 [[1]](url) 같은 인용 표시를 넣지 않게 한다
+  if (mode === 'check') payload.include = ['no_inline_citations'];
+
+  grokInflight++;
+  const chars = JSON.stringify(payload).length;
+  let r, data;
+  try {
+    r = await fetch(`${XAI_BASE}/responses`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${XAI_KEY}` },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(180e3),
+    });
+    data = await r.json().catch(() => null);
+  } catch (e) {
+    return json(res, 502, { error: e?.name === 'TimeoutError' ? 'Grok 응답이 너무 오래 걸려요. 다시 시도해 주세요.' : 'Grok 서버에 연결하지 못했어요.' });
+  } finally {
+    grokInflight--;
+  }
+  if (!r.ok) {
+    const msg = data?.error?.message || data?.error || data?.message || `HTTP ${r.status}`;
+    console.warn('grok error', r.status, String(msg).slice(0, 300));
+    return json(res, 502, { error: `Grok 오류: ${String(msg).slice(0, 200)}` });
+  }
+
+  const cost = grokCost(data, chars);
+  g.usd = Math.round((g.usd + cost) * 1e4) / 1e4;
+  g.calls += 1;
+  saveUsage();
+
+  const texts = [];
+  const cites = new Set(Array.isArray(data?.citations) ? data.citations.filter((c) => typeof c === 'string') : []);
+  for (const item of data?.output || []) {
+    if (item?.type !== 'message') continue;
+    for (const c of item.content || []) {
+      if (c?.type !== 'output_text') continue;
+      texts.push(c.text || '');
+      for (const a of c.annotations || []) if (a?.url) cites.add(a.url);
+    }
+  }
+  const t = data?.usage?.server_side_tool_usage_details || {};
+  return json(res, 200, {
+    text: texts.join('\n').trim(),
+    citations: [...cites].slice(0, 30),
+    model: data?.model || GROK_MODEL,
+    usd: Math.round(cost * 1e4) / 1e4,
+    month: { usd: g.usd, cap: GROK_CAP_USD, calls: g.calls },
+    searched: { x: Number(t.x_search_calls) || 0, posts: Number(t.x_posts_fetched) || 0, web: Number(t.web_search_calls) || 0 },
+  });
+};
+
 const saveUsageSync = () => {
   try {
     fs.writeFileSync(USAGE_FILE, JSON.stringify(gUsage));
@@ -310,7 +420,7 @@ const handle = async (req, res) => {
   }
 
   if (p === '/api/config') {
-    return json(res, 200, { shared: true, needCode: !!ACCESS_CODE, ai: !!BAZE_KEY, aiModel: AI_MODEL, google: !!GOOGLE_KEY });
+    return json(res, 200, { shared: true, needCode: !!ACCESS_CODE, ai: !!BAZE_KEY, aiModel: AI_MODEL, google: !!GOOGLE_KEY, grok: !!XAI_KEY, grokModel: GROK_MODEL });
   }
 
   const cal = p.match(/^\/api\/cal\/([^/]+)\.ics$/);
@@ -418,6 +528,13 @@ const handle = async (req, res) => {
     return json(res, 200, { ok: true, used: used + n, cap: G_CAPS[sku] });
   }
 
+  // Grok: X·웹 실시간 검색으로 일정 점검·여행 비서
+  if (p === '/api/grok' && req.method === 'POST') return handleGrok(req, res);
+  if (p === '/api/grok/usage' && req.method === 'GET') {
+    const g = grokUsage();
+    return json(res, 200, { on: !!XAI_KEY, model: GROK_MODEL, month: usageNow().month, usd: g.usd, calls: g.calls, cap: GROK_CAP_USD });
+  }
+
   return json(res, 404, { error: 'not found' });
 };
 
@@ -430,7 +547,7 @@ const server = http.createServer((req, res) => {
 });
 server.requestTimeout = 0; // SSE·AI 스트리밍은 오래 열려 있다
 server.listen(PORT, HOST, () => {
-  console.log(`trip-planner server on http://${HOST}:${PORT} (trips: ${Object.keys(state.trips).length}, code: ${ACCESS_CODE ? 'on' : 'off'}, ai: ${BAZE_KEY ? 'on' : 'off'}, google: ${GOOGLE_KEY ? 'on' : 'off'})`);
+  console.log(`trip-planner server on http://${HOST}:${PORT} (trips: ${Object.keys(state.trips).length}, code: ${ACCESS_CODE ? 'on' : 'off'}, ai: ${BAZE_KEY ? 'on' : 'off'}, google: ${GOOGLE_KEY ? 'on' : 'off'}, grok: ${XAI_KEY ? GROK_MODEL : 'off'})`);
 });
 
 for (const sig of ['SIGTERM', 'SIGINT']) {

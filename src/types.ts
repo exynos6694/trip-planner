@@ -155,6 +155,28 @@ export interface Destination {
   countryCode?: string;
 }
 
+/** Grok 현장 체크: X·웹에서 최근 소식을 찾아 장소마다 남긴 메모 */
+export interface LiveCheckItem {
+  placeId: string;
+  name: string;
+  level: 'ok' | 'info' | 'warn';
+  note: string;
+  sources?: string[];
+}
+
+export interface LiveCheck {
+  at: number;
+  by?: string;
+  /** 점검한 날짜 (YYYY-MM-DD) */
+  date: string;
+  summary: string;
+  items: LiveCheckItem[];
+  sources: string[];
+  /** 찾아본 X 게시물 수 */
+  posts?: number;
+  model?: string;
+}
+
 export interface Trip {
   id: string;
   title: string;
@@ -180,6 +202,8 @@ export interface Trip {
   notes: string;
   legs: Record<string, Leg>;
   legNotes?: Record<string, LegNote>;
+  /** 일차 id → Grok 현장 체크 결과 */
+  liveChecks?: Record<string, LiveCheck>;
   chat: ChatMsg[];
   coverUrl?: string;
   /** 여행을 만든 사람 (공유 모드) */

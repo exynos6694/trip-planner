@@ -134,6 +134,7 @@ export const normalizeTrip = (raw: Partial<Trip>): Trip => {
     notes: raw.notes || '',
     legs: raw.legs || {},
     legNotes: raw.legNotes || {},
+    liveChecks: raw.liveChecks,
     chat: raw.chat || [],
     coverUrl: raw.coverUrl,
     createdAt: raw.createdAt || now,

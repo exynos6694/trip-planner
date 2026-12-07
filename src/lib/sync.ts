@@ -28,6 +28,9 @@ interface SyncState {
   pending: number;
   ai: boolean;
   aiModel: string;
+  /** 서버에 Grok(xAI) 키가 있어 X·웹 실시간 검색을 쓸 수 있는지 */
+  grok: boolean;
+  grokModel: string;
   set: (p: Partial<SyncState>) => void;
 }
 
@@ -40,6 +43,8 @@ export const useSync = create<SyncState>((set) => ({
   pending: 0,
   ai: false,
   aiModel: '',
+  grok: false,
+  grokModel: '',
   set: (p) => set(p),
 }));
 
@@ -385,6 +390,9 @@ export const rename = (name: string) => setMe({ name: name.trim().slice(0, 20) }
 
 export const inviteLink = () => `${location.origin}${location.pathname}#/join/${encodeURIComponent(getMe().code)}`;
 
+/** 입장 코드·이름을 붙여 공유 서버 API를 부른다 (Grok 등) */
+export const serverFetch = (path: string, init?: RequestInit) => api(path, init);
+
 /** 휴대폰 캘린더 구독 주소 (서버가 일정을 .ics로 내보낸다. 일정이 바뀌면 캘린더도 따라 바뀐다) */
 export const calendarFeed = async (tripId: string) => {
   const r = await api(`/api/cal-link?trip=${encodeURIComponent(tripId)}`);
@@ -406,7 +414,7 @@ const initSyncImpl = async () => {
     history.replaceState(null, '', `${location.pathname}#/`);
     window.dispatchEvent(new HashChangeEvent('hashchange'));
   }
-  let cfg: { shared?: boolean; needCode?: boolean; ai?: boolean; aiModel?: string; google?: boolean } | null = null;
+  let cfg: { shared?: boolean; needCode?: boolean; ai?: boolean; aiModel?: string; google?: boolean; grok?: boolean; grokModel?: string } | null = null;
   try {
     const r = await fetch('/api/config', { cache: 'no-store' });
     if (r.ok && (r.headers.get('content-type') || '').includes('json')) cfg = await r.json();
@@ -417,7 +425,7 @@ const initSyncImpl = async () => {
     S().set({ mode: 'local' });
     return;
   }
-  S().set({ mode: 'shared', needCode: !!cfg.needCode, ai: !!cfg.ai, aiModel: cfg.aiModel || '' });
+  S().set({ mode: 'shared', needCode: !!cfg.needCode, ai: !!cfg.ai, aiModel: cfg.aiModel || '', grok: !!cfg.grok, grokModel: cfg.grokModel || '' });
   googleOffered = !!cfg.google;
   if (cfg.ai) {
     setAIProxy({ base: `${location.origin}/api/ai`, headers: () => ({ 'x-trip-code': getMe().code }) });
