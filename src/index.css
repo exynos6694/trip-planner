@@ -1,0 +1,380 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  /* 원티드 산스 — 본문과 제목 모두 (제목은 굵기로 구분) */
+  --font-sans: 'Wanted Sans Variable', 'Wanted Sans', -apple-system, BlinkMacSystemFont, system-ui, 'Apple SD Gothic Neo',
+    'Noto Sans KR', 'Malgun Gothic', sans-serif;
+
+  /* 종이와 먹 — 따뜻한 회색 (기본 slate를 덮어씀) */
+  --color-white: #fffefb;
+  --color-slate-50: #f7f5f0;
+  --color-slate-100: #efebe3;
+  --color-slate-200: #e2ddd2;
+  --color-slate-300: #cbc4b6;
+  --color-slate-400: #a19a8c;
+  --color-slate-500: #787164;
+  --color-slate-600: #5a544a;
+  --color-slate-700: #423e37;
+  --color-slate-800: #2c2925;
+  --color-slate-900: #1d1b18;
+  --color-slate-950: #131210;
+
+  /* 주색(朱色) — 도장 같은 강조색 하나만 */
+  --color-brand-50: #fdf2ec;
+  --color-brand-100: #fae0d3;
+  --color-brand-200: #f4bfa6;
+  --color-brand-300: #ec9673;
+  --color-brand-400: #e06b44;
+  --color-brand-500: #cf4f26;
+  --color-brand-600: #b5401c;
+  --color-brand-700: #933418;
+  --color-brand-800: #712916;
+  --color-brand-900: #4d1d10;
+  --color-brand-950: #2c100a;
+
+  /* 파란 잉크 — AI가 적어 준 안내 */
+  --color-violet-50: #f0f3f9;
+  --color-violet-100: #dfe5f1;
+  --color-violet-200: #c0cbe3;
+  --color-violet-300: #96a7cd;
+  --color-violet-400: #6d82b3;
+  --color-violet-500: #506598;
+  --color-violet-600: #3e5080;
+  --color-violet-700: #324068;
+  --color-violet-800: #263152;
+  --color-violet-900: #1b233a;
+  --color-violet-950: #111626;
+  --color-sky-50: #f0f3f9;
+  --color-sky-100: #dfe5f1;
+  --color-sky-200: #c0cbe3;
+  --color-sky-300: #96a7cd;
+  --color-sky-400: #6d82b3;
+  --color-sky-500: #506598;
+  --color-sky-600: #3e5080;
+  --color-sky-700: #324068;
+  --color-sky-800: #263152;
+  --color-sky-900: #1b233a;
+  --color-sky-950: #111626;
+
+  /* 이끼색 — 완료 */
+  --color-emerald-50: #f2f5ed;
+  --color-emerald-100: #e2e9d7;
+  --color-emerald-200: #c6d4b0;
+  --color-emerald-300: #a2b984;
+  --color-emerald-400: #809d5e;
+  --color-emerald-500: #648243;
+  --color-emerald-600: #4f6835;
+  --color-emerald-700: #3f532c;
+  --color-emerald-800: #314124;
+  --color-emerald-900: #24301b;
+  --color-emerald-950: #141b0f;
+
+  /* 황토색 — 주의 */
+  --color-amber-50: #fbf6e8;
+  --color-amber-100: #f6eac9;
+  --color-amber-200: #edd595;
+  --color-amber-300: #e2bc5f;
+  --color-amber-400: #d4a33a;
+  --color-amber-500: #bb8a24;
+  --color-amber-600: #996e1b;
+  --color-amber-700: #775518;
+  --color-amber-800: #5b4116;
+  --color-amber-900: #3f2e10;
+  --color-amber-950: #241a09;
+
+  /* 벽돌색 — 삭제·오류 */
+  --color-rose-50: #fbf0f0;
+  --color-rose-100: #f6dede;
+  --color-rose-200: #ecbcbd;
+  --color-rose-300: #de9193;
+  --color-rose-400: #cc6468;
+  --color-rose-500: #b4444a;
+  --color-rose-600: #993439;
+  --color-rose-700: #7c2a2f;
+  --color-rose-800: #5e2125;
+  --color-rose-900: #42181b;
+  --color-rose-950: #290e10;
+
+  /* 둥글기는 작게, 그림자는 얕게 */
+  --radius-md: 0.3125rem;
+  --radius-lg: 0.375rem;
+  --radius-xl: 0.5rem;
+  --radius-2xl: 0.625rem;
+  --radius-3xl: 0.875rem;
+  --shadow-sm: 0 1px 0 rgb(29 27 24 / 0.04);
+  --shadow: 0 1px 2px rgb(29 27 24 / 0.08);
+  --shadow-md: 0 4px 12px -6px rgb(29 27 24 / 0.2);
+  --shadow-lg: 0 10px 24px -12px rgb(29 27 24 / 0.28);
+  --shadow-xl: 0 14px 32px -14px rgb(29 27 24 / 0.32);
+  --shadow-2xl: 0 24px 56px -18px rgb(29 27 24 / 0.38);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+    /* 시간·금액 자리 맞춤 */
+    font-feature-settings: 'tnum' 1;
+    letter-spacing: -0.005em;
+  }
+  ::selection {
+    background: var(--color-brand-100);
+    color: var(--color-slate-900);
+  }
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  input,
+  textarea,
+  select {
+    font-size: 16px; /* iOS 확대 방지 */
+  }
+  @media (min-width: 768px) {
+    input,
+    textarea,
+    select {
+      font-size: 14px;
+    }
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-brand-500);
+    outline-offset: 2px;
+  }
+}
+
+@utility btn {
+  @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors select-none disabled:opacity-45;
+}
+
+@utility btn-primary {
+  @apply btn bg-slate-900 text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white;
+}
+
+@utility btn-accent {
+  @apply btn bg-brand-600 text-white hover:bg-brand-700 dark:bg-brand-500 dark:text-slate-950 dark:hover:bg-brand-400;
+}
+
+@utility btn-soft {
+  @apply btn bg-slate-100 text-slate-800 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700;
+}
+
+@utility btn-ghost {
+  @apply btn text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100;
+}
+
+@utility btn-outline {
+  @apply btn border border-slate-300 bg-white text-slate-800 hover:border-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:bg-transparent dark:text-slate-200 dark:hover:border-slate-500 dark:hover:bg-slate-900;
+}
+
+@utility btn-danger {
+  @apply btn border border-rose-200 text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-300 dark:hover:bg-rose-950/40;
+}
+
+@utility icon-btn {
+  @apply inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100;
+}
+
+@utility input {
+  @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:focus:border-slate-400;
+}
+
+@utility label {
+  @apply mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400;
+}
+
+@utility card {
+  @apply rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900;
+}
+
+@utility chip {
+  @apply inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-sm text-slate-700 transition-colors hover:border-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-slate-500;
+}
+
+@utility chip-on {
+  @apply border-slate-900 bg-slate-900 text-white hover:border-slate-900 dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900;
+}
+
+@utility badge {
+  @apply inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold;
+}
+
+/* 작은 머리글 (섹션 이름, 날짜 등) */
+@utility eyebrow {
+  @apply text-[11px] font-semibold tracking-[0.12em] text-slate-500 dark:text-slate-400;
+}
+
+/* 제목 — 아주 굵게, 자간은 좁게 */
+@utility display {
+  @apply font-extrabold tracking-[-0.03em];
+}
+
+@utility scroll-thin {
+    scrollbar-width: thin;
+  }
+
+@utility no-scrollbar {
+    scrollbar-width: none;
+  
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.safe-top {
+  padding-top: env(safe-area-inset-top);
+}
+
+/* 마크다운 (AI 답변) */
+.md p {
+  margin: 0.35em 0;
+}
+.md ul,
+.md ol {
+  margin: 0.35em 0;
+  padding-left: 1.25em;
+}
+.md ul {
+  list-style: disc;
+}
+.md ol {
+  list-style: decimal;
+}
+.md li {
+  margin: 0.15em 0;
+}
+.md h1,
+.md h2,
+.md h3,
+.md h4 {
+  font-weight: 700;
+  margin: 0.6em 0 0.25em;
+}
+.md h1,
+.md h2 {
+  font-size: 1.05em;
+}
+.md code {
+  font-size: 0.9em;
+  padding: 0.1em 0.3em;
+  border-radius: 0.3em;
+  background: rgb(148 163 184 / 0.2);
+}
+.md a {
+  color: var(--color-brand-700);
+  text-decoration: underline;
+}
+.md table {
+  border-collapse: collapse;
+  margin: 0.5em 0;
+  font-size: 0.92em;
+}
+.md th,
+.md td {
+  border: 1px solid rgb(148 163 184 / 0.4);
+  padding: 0.25em 0.5em;
+}
+
+/* 지도 마커 */
+.pin {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50% 50% 50% 0;
+  transform: rotate(-45deg);
+  border: 2px solid #fffefb;
+  box-shadow: 0 2px 5px rgb(29 27 24 / 0.35);
+  transition: transform 0.15s;
+}
+.pin > span {
+  transform: rotate(45deg);
+  color: white;
+  font-weight: 800;
+  font-size: 13px;
+}
+.pin.active {
+  transform: rotate(-45deg) scale(1.25);
+}
+.pin.dim {
+  opacity: 0.45;
+}
+
+@keyframes pulse-ring {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+.my-loc {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #2f5d8a;
+  border: 3px solid white;
+  box-shadow: 0 0 0 1px rgb(47 93 138 / 0.4);
+  position: relative;
+}
+.my-loc::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  background: rgb(47 93 138 / 0.4);
+  animation: pulse-ring 1.8s ease-out infinite;
+}
+
+@keyframes slide-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+.anim-up {
+  animation: slide-up 0.22s ease-out;
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+.anim-fade {
+  animation: fade-in 0.18s ease-out;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  body {
+    background: white !important;
+    color: black !important;
+  }
+}
+.print-only {
+  display: none;
+}
