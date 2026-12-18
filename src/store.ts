@@ -3,6 +3,7 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import { produce } from 'immer';
 import type { Place, Settings, Trip } from './types';
 import { stampAuthors } from './lib/me';
+import { undoMerge } from './lib/merge';
 import { gCapped, setGoogleActiveCheck, useGServer } from './lib/gquota';
 
 export const DEFAULT_MODELS: Settings['aiModels'] = {
@@ -28,9 +29,27 @@ const DEFAULT_SETTINGS: Settings = {
   claudeEffort: '',
 };
 
+/** 브라우저 저장 공간이 가득 차도 앱이 멈추지 않게 한다 (함께 쓰기에서는 서버에 저장되므로 안내만 한다) */
+let storageWarned = false;
+const safeStorage = {
+  getItem: (k: string) => localStorage.getItem(k),
+  removeItem: (k: string) => localStorage.removeItem(k),
+  setItem: (k: string, v: string) => {
+    try {
+      localStorage.setItem(k, v);
+    } catch {
+      if (storageWarned) return;
+      storageWarned = true;
+      toast('이 브라우저의 저장 공간이 가득 찼어요. AI 대화를 지우거나 안 쓰는 여행을 정리해 주세요.', 'error');
+    }
+  },
+};
+
 interface UndoEntry {
   tripId: string;
   snapshot: Trip;
+  /** 내 변경이 끝난 직후의 모습. 실행취소는 snapshot↔after 사이의 차이만 되돌린다 */
+  after: Trip;
   at: number;
 }
 
@@ -70,9 +89,9 @@ export const useApp = create<AppState>()(
           const last = past[past.length - 1];
           // 연속 타이핑 등은 하나의 실행취소 단위로 묶는다
           if (!last || last.tripId !== id || Date.now() - last.at > 1200) {
-            nextPast = [...past.slice(-49), { tripId: id, snapshot: prev, at: Date.now() }];
+            nextPast = [...past.slice(-49), { tripId: id, snapshot: prev, after: next, at: Date.now() }];
           } else {
-            nextPast = [...past.slice(0, -1), { ...last, at: Date.now() }];
+            nextPast = [...past.slice(0, -1), { ...last, after: next, at: Date.now() }];
           }
         }
         set({ trips: nextTrips, past: nextPast });
@@ -82,9 +101,10 @@ export const useApp = create<AppState>()(
         const { past, trips } = get();
         for (let i = past.length - 1; i >= 0; i--) {
           if (past[i].tripId === tripId) {
-            const snap = past[i].snapshot;
+            // 통째로 되살리지 않고, 내가 바꾼 부분만 되돌린다 (그 뒤 다른 사람이 고친 내용은 그대로 둔다)
+            const { snapshot, after } = past[i];
             set({
-              trips: trips.map((t) => (t.id === tripId ? { ...snap, legs: { ...snap.legs, ...t.legs }, chat: t.chat } : t)),
+              trips: trips.map((t) => (t.id === tripId ? undoMerge(snapshot, after, t) : t)),
               past: past.filter((_, j) => j !== i),
             });
             return true;
@@ -97,7 +117,7 @@ export const useApp = create<AppState>()(
     }),
     {
       name: 'trip-planner-v1',
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(() => safeStorage),
       partialize: (s) => ({ trips: s.trips, settings: s.settings }),
       merge: (persisted, current) => {
         const p = (persisted || {}) as Partial<AppState>;

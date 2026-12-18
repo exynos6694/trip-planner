@@ -49,13 +49,14 @@ export const PROVIDER_META: Record<AIProvider, { label: string; keyUrl: string; 
     label: 'OpenAI (GPT)',
     keyUrl: 'https://platform.openai.com/api-keys',
     placeholder: 'sk-...',
-    models: ['gpt-5', 'gpt-5-mini', 'gpt-5-nano', 'gpt-4.1', 'gpt-4o-mini'],
+    // 추천 목록일 뿐이다. 실제로 쓸 수 있는 모델은 설정의 '목록' 버튼으로 불러온다
+    models: ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6-luna', 'gpt-5', 'gpt-5-mini'],
   },
   gemini: {
     label: 'Google Gemini',
     keyUrl: 'https://aistudio.google.com/apikey',
     placeholder: 'AIza...',
-    models: ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'],
+    models: ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-pro', 'gemini-2.5-flash'],
   },
   custom: {
     label: 'OpenAI 호환 (기타)',

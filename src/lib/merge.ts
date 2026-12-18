@@ -67,3 +67,9 @@ function mergeById(base: J[], mine: J[], theirs: J[]): J[] {
     return m ?? t;
   });
 }
+
+/** 실행취소: after(내 변경 직후)를 기준으로, snapshot(내 변경 전)과 지금 모습을 합친다. 경로 캐시·대화는 지금 것을 유지 */
+export const undoMerge = <T extends { legs: Record<string, unknown>; chat: unknown[]; updatedAt: number }>(snapshot: T, after: T, current: T): T => {
+  const merged = merge3(after, snapshot, current);
+  return { ...merged, legs: { ...merged.legs, ...current.legs }, chat: current.chat, updatedAt: Date.now() };
+};

@@ -46,3 +46,20 @@ export const checkedNames = (c: ChecklistItem) =>
   Object.entries(c.checks || {})
     .sort((a, b) => a[1] - b[1])
     .map(([n]) => n);
+
+/** 내 이름으로 남긴 준비물 체크·'나만 챙길 항목'을 새 이름으로 옮긴다 (immer 초안에 쓴다). 바뀐 게 있으면 true */
+export const moveMyChecks = (t: Trip, from: string, to: string) => {
+  let changed = false;
+  for (const c of t.checklist) {
+    if (c.checks && from in c.checks) {
+      if (!(to in c.checks)) c.checks[to] = c.checks[from];
+      delete c.checks[from];
+      changed = true;
+    }
+    if (c.owner === from) {
+      c.owner = to;
+      changed = true;
+    }
+  }
+  return changed;
+};

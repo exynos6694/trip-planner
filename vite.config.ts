@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
@@ -42,6 +42,7 @@ export default defineConfig({
       },
     }),
   ],
+  test: { environment: 'node', include: ['src/**/*.test.ts'] },
   server: {
     host: false,
     // 공유 서버(npm run server)를 띄워 두면 개발 중에도 함께 쓰기 모드로 동작

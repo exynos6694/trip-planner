@@ -78,6 +78,7 @@ export function JoinGate() {
         <div>
           <label className="label">내 이름</label>
           <input className="input" autoFocus maxLength={20} placeholder="예: 민수" value={name} onChange={(e) => setName(e.target.value)} />
+          <p className="mt-1 text-xs text-slate-500">준비물 체크가 이름별로 따로 기록돼요. 다른 사람과 겹치지 않는 이름으로 정해 주세요.</p>
         </div>
         {askCode && (
           <div>

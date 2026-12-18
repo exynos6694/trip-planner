@@ -12,6 +12,8 @@ import { loadGoogleServer } from './gquota';
 import { merge3 } from './merge';
 import { getMe, setMe } from './me';
 import { nav } from '../hooks/useHash';
+import { repairTrip } from './trip';
+import { moveMyChecks } from './checklist';
 
 type Mode = 'checking' | 'local' | 'shared';
 
@@ -28,9 +30,6 @@ interface SyncState {
   pending: number;
   ai: boolean;
   aiModel: string;
-  /** 서버에 Grok(xAI) 키가 있어 X·웹 실시간 검색을 쓸 수 있는지 */
-  grok: boolean;
-  grokModel: string;
   set: (p: Partial<SyncState>) => void;
 }
 
@@ -43,8 +42,6 @@ export const useSync = create<SyncState>((set) => ({
   pending: 0,
   ai: false,
   aiModel: '',
-  grok: false,
-  grokModel: '',
   set: (p) => set(p),
 }));
 
@@ -149,6 +146,7 @@ const push = async (id: string): Promise<void> => {
     });
     if (r.status === 409) {
       const j = (await r.json()) as { trip: Trip | null; version: number };
+      if (j.trip) j.trip = repairTrip(j.trip);
       if (!j.trip) {
         // 다른 사람이 지운 여행
         server.delete(id);
@@ -169,6 +167,9 @@ const push = async (id: string): Promise<void> => {
       retryDelay.delete(id);
       if (localTrip(id) !== local) again = true; // 보내는 사이 또 고침
       S().set({ online: true });
+    } else if (r.status === 400 || r.status === 413) {
+      // 서버가 받지 않는 모양(또는 너무 큼): 같은 내용을 계속 다시 보내지 않는다. 다음에 고치면 다시 시도한다
+      toast(r.status === 413 ? '일정이 너무 커서 저장하지 못했어요. AI 대화를 지워 보세요.' : '일정을 서버에 저장하지 못했어요. 새로고침한 뒤 다시 시도해 주세요.', 'error');
     } else {
       throw new Error(`HTTP ${r.status}`);
     }
@@ -212,7 +213,8 @@ const notify = (by: string, text: string) => {
   toast(`${by}님이 ${text}`, 'info');
 };
 
-const onRemoteTrip = (id: string, version: number, trip: Trip, by: string) => {
+const onRemoteTrip = (id: string, version: number, rawTrip: Trip, by: string, restored = false) => {
+  const trip = repairTrip(rawTrip);
   const base = server.get(id);
   if (base && base.version >= version) return;
   const local = localTrip(id);
@@ -220,7 +222,7 @@ const onRemoteTrip = (id: string, version: number, trip: Trip, by: string) => {
   setServer(id, trip, version);
   if (!local) {
     applyRemote((ts) => [trip, ...ts]);
-    notify(by, `'${trip.title}' 여행을 만들었어요`);
+    notify(by, `'${trip.title}' 여행을 ${restored ? '되살렸어요' : '만들었어요'}`);
     return;
   }
   const clean = base && local === base.trip && !inflight.has(id) && !timers.has(id);
@@ -251,6 +253,7 @@ const loadAll = async () => {
   const r = await api('/api/trips');
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const j = (await r.json()) as { trips: { trip: Trip; version: number }[] };
+  j.trips = j.trips.filter((x) => x && x.trip && typeof x.trip.id === 'string').map((x) => ({ ...x, trip: repairTrip(x.trip) }));
   const remote = new Map(j.trips.map((x) => [x.trip.id, x]));
   const toPush: string[] = [];
   applyRemote((local) => {
@@ -259,9 +262,18 @@ const loadAll = async () => {
     for (const { trip, version } of j.trips) {
       const l = localMap.get(trip.id);
       const base = server.get(trip.id);
+      if (base && base.version > version) {
+        // 이 응답을 기다리는 사이 실시간으로 더 새 내용을 받았다 → 옛 내용으로 덮지 않는다
+        if (l) out.push(l);
+        continue;
+      }
       if (l && base && JSON.stringify(l) !== JSON.stringify(base.trip)) {
         // 오프라인에서 고친 내용이 있다
         out.push(base.version === version ? l : merge3(base.trip, l, trip));
+        toPush.push(trip.id);
+      } else if (l && !base && (l.updatedAt ?? 0) > (trip.updatedAt ?? 0) && JSON.stringify(l) !== JSON.stringify(trip)) {
+        // 병합 기준을 잃었는데(저장 공간 부족 등) 이 기기 내용이 더 새롭다 → 버리지 않고 양쪽 항목을 모두 살려 합친다
+        out.push(merge3({} as Trip, l, trip));
         toPush.push(trip.id);
       } else out.push(trip);
       server.set(trip.id, { trip, version });
@@ -286,32 +298,85 @@ const loadAll = async () => {
 
 /* ---------------- 연결 ---------------- */
 
-let es: EventSource | null = null;
+/**
+ * 실시간 연결. 입장 코드를 주소에 붙이지 않으려고(서버 접속 기록에 남는다) EventSource 대신 fetch로 읽는다.
+ * 끊기면 3초 뒤 다시 붙고, 70초 동안 아무것도 안 오면(서버는 25초마다 신호를 보낸다) 죽은 연결로 보고 다시 붙는다.
+ */
+let evAbort: AbortController | null = null;
+let evRetry = 0;
+let lastEvent = 0;
 let wasDown = false;
 
+const closeEvents = () => {
+  clearTimeout(evRetry);
+  evAbort?.abort();
+  evAbort = null;
+};
+
+const onEvent = (data: string) => {
+  try {
+    const ev = JSON.parse(data);
+    if (ev.type === 'trip') onRemoteTrip(ev.id, ev.version, ev.trip, ev.by, !!ev.restored);
+    else if (ev.type === 'delete') onRemoteDelete(ev.id, ev.by);
+  } catch {
+    /* 무시 */
+  }
+};
+
 const connectEvents = () => {
-  es?.close();
-  es = new EventSource(`/api/events?cid=${cid}&code=${encodeURIComponent(getMe().code)}`);
-  es.onmessage = (e) => {
+  closeEvents();
+  const ac = new AbortController();
+  evAbort = ac;
+  void (async () => {
+    let idle = 0;
+    const arm = () => {
+      lastEvent = Date.now();
+      clearTimeout(idle);
+      idle = window.setTimeout(() => ac.abort(), 70000);
+    };
     try {
-      const ev = JSON.parse(e.data);
-      if (ev.type === 'trip') onRemoteTrip(ev.id, ev.version, ev.trip, ev.by);
-      else if (ev.type === 'delete') onRemoteDelete(ev.id, ev.by);
+      const r = await fetch(`/api/events?cid=${cid}`, { headers: { 'x-trip-code': getMe().code, accept: 'text/event-stream' }, cache: 'no-store', signal: ac.signal });
+      if (r.status === 401) {
+        if (evAbort === ac) onUnauthorized();
+        return;
+      }
+      if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
+      arm();
+      S().set({ online: true });
+      if (wasDown) {
+        wasDown = false;
+        loadAll().catch(() => {});
+      }
+      const reader = r.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        arm();
+        buf += dec.decode(value, { stream: true }).replace(/\r/g, '');
+        let i: number;
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          const block = buf.slice(0, i);
+          buf = buf.slice(i + 2);
+          const data = block
+            .split('\n')
+            .filter((l) => l.startsWith('data:'))
+            .map((l) => l.slice(5).replace(/^ /, ''))
+            .join('\n');
+          if (data) onEvent(data);
+        }
+      }
     } catch {
-      /* 무시 */
+      /* 끊김: 아래에서 다시 붙는다 */
+    } finally {
+      clearTimeout(idle);
     }
-  };
-  es.onopen = () => {
-    S().set({ online: true });
-    if (wasDown) {
-      wasDown = false;
-      loadAll().catch(() => {});
-    }
-  };
-  es.onerror = () => {
+    if (evAbort !== ac) return; // 새 연결로 바뀌었거나 일부러 닫았다
     wasDown = true;
     S().set({ online: false });
-  };
+    evRetry = window.setTimeout(connectEvents, 3000);
+  })();
 };
 
 let watching = false;
@@ -334,14 +399,15 @@ const watchLocal = () => {
   // 휴대폰에서 앱을 다시 열면 바로 맞춘다
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible' || !S().joined) return;
-    if (!es || es.readyState === EventSource.CLOSED) connectEvents();
+    // 휴대폰은 화면이 꺼진 사이 연결이 조용히 죽기도 한다 → 한동안 신호가 없었으면 새로 붙는다
+    if (!evAbort || Date.now() - lastEvent > 40000) connectEvents();
     loadAll().catch(() => {});
   });
   window.addEventListener('online', () => S().joined && loadAll().catch(() => {}));
 };
 
 const onUnauthorized = () => {
-  es?.close();
+  closeEvents();
   S().set({ joined: false, joinError: '입장 코드가 맞지 않아요. 초대 링크를 다시 확인해 주세요.' });
 };
 
@@ -385,13 +451,45 @@ export const join = async (name: string, code?: string) => {
   return S().joined;
 };
 
-/** 이름만 바꾸기 (이미 참여한 뒤) */
-export const rename = (name: string) => setMe({ name: name.trim().slice(0, 20) });
+/** 이름 바꾸기 (이미 참여한 뒤). 준비물 체크는 이름에 묶여 있으므로 함께 옮긴다 */
+export const rename = (name: string) => {
+  const from = getMe().name;
+  const to = name.trim().slice(0, 20);
+  if (!to || to === from) return;
+  setMe({ name: to });
+  if (!from) return;
+  const { trips, updateTrip } = useApp.getState();
+  for (const t of trips) updateTrip(t.id, (d) => void moveMyChecks(d, from, to), { undoable: false });
+};
+
+/* ---------------- 지운 여행 되살리기 ---------------- */
+
+export interface DeletedTrip {
+  id: string;
+  title: string;
+  emoji?: string;
+  startDate?: string;
+  endDate?: string;
+  places: number;
+  deletedBy: string;
+  deletedAt: number;
+}
+
+/** 서버가 30일 동안 보관하는 지운 여행 목록 */
+export const listDeleted = async (): Promise<DeletedTrip[]> => {
+  const r = await api('/api/deleted');
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return ((await r.json()) as { deleted: DeletedTrip[] }).deleted ?? [];
+};
+
+/** 지운 여행을 모두의 화면에 되살린다 (실시간 알림으로 이 기기에도 다시 나타난다) */
+export const restoreDeleted = async (id: string) => {
+  const r = await api(`/api/deleted/${encodeURIComponent(id)}/restore`, { method: 'POST' });
+  if (!r.ok) throw new Error(r.status === 404 ? '이미 되살렸거나 보관 기간이 지났어요.' : '되살리지 못했어요.');
+  await loadAll().catch(() => {});
+};
 
 export const inviteLink = () => `${location.origin}${location.pathname}#/join/${encodeURIComponent(getMe().code)}`;
-
-/** 입장 코드·이름을 붙여 공유 서버 API를 부른다 (Grok 등) */
-export const serverFetch = (path: string, init?: RequestInit) => api(path, init);
 
 /** 휴대폰 캘린더 구독 주소 (서버가 일정을 .ics로 내보낸다. 일정이 바뀌면 캘린더도 따라 바뀐다) */
 export const calendarFeed = async (tripId: string) => {
@@ -414,7 +512,7 @@ const initSyncImpl = async () => {
     history.replaceState(null, '', `${location.pathname}#/`);
     window.dispatchEvent(new HashChangeEvent('hashchange'));
   }
-  let cfg: { shared?: boolean; needCode?: boolean; ai?: boolean; aiModel?: string; google?: boolean; grok?: boolean; grokModel?: string } | null = null;
+  let cfg: { shared?: boolean; needCode?: boolean; ai?: boolean; aiModel?: string; google?: boolean } | null = null;
   try {
     const r = await fetch('/api/config', { cache: 'no-store' });
     if (r.ok && (r.headers.get('content-type') || '').includes('json')) cfg = await r.json();
@@ -425,7 +523,7 @@ const initSyncImpl = async () => {
     S().set({ mode: 'local' });
     return;
   }
-  S().set({ mode: 'shared', needCode: !!cfg.needCode, ai: !!cfg.ai, aiModel: cfg.aiModel || '', grok: !!cfg.grok, grokModel: cfg.grokModel || '' });
+  S().set({ mode: 'shared', needCode: !!cfg.needCode, ai: !!cfg.ai, aiModel: cfg.aiModel || '' });
   googleOffered = !!cfg.google;
   if (cfg.ai) {
     setAIProxy({ base: `${location.origin}/api/ai`, headers: () => ({ 'x-trip-code': getMe().code }) });

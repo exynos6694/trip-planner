@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Send, Square, Trash2, X, Plus, Settings, MapPin, Radar } from 'lucide-react';
+import { Send, Square, Trash2, X, Plus, Settings, MapPin } from 'lucide-react';
 import type { ChatMsg, Trip } from '../types';
 import { toast, useApp, useUI } from '../store';
 import { aiConfigured, runAI, PROVIDER_META } from '../lib/ai';
@@ -8,8 +8,9 @@ import { addPlace, defaultDayIndex } from '../lib/actions';
 import { CATEGORY_META, uid, clsx } from '../lib/utils';
 import { Markdown, Spinner } from './ui';
 import { nav } from '../hooks/useHash';
-import { useSync } from '../lib/sync';
-import { askGrok, recentWindow, tidyCitations } from '../lib/grok';
+
+/** 일정에 남겨 두는 대화 수 */
+const MAX_CHAT = 60;
 
 export default function ChatPanel({ trip, onClose }: { trip: Trip; onClose: () => void }) {
   const settings = useApp((s) => s.settings);
@@ -18,18 +19,22 @@ export default function ChatPanel({ trip, onClose }: { trip: Trip; onClose: () =
   const [streaming, setStreaming] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
-  // Grok 실시간 검색: 서버에 xAI 키가 있으면 X·웹을 찾아보고 출처와 함께 답한다
-  const grokOn = useSync((s) => s.grok);
-  const [live, setLive] = useState(false);
-  const useGrok = grokOn && live;
-  const ready = aiConfigured(settings) || useGrok;
+  const ready = aiConfigured(settings);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' });
   }, [trip.chat.length, streaming]);
 
+  // 대화는 일정과 함께 저장·동기화되므로 최근 것만 남긴다 (일정을 고칠 때마다 전체가 서버로 간다)
   const pushMsg = (m: ChatMsg) =>
-    updateTrip(trip.id, (t) => void t.chat.push(m), { undoable: false });
+    updateTrip(
+      trip.id,
+      (t) => {
+        t.chat.push(m);
+        if (t.chat.length > MAX_CHAT) t.chat.splice(0, t.chat.length - MAX_CHAT);
+      },
+      { undoable: false },
+    );
 
   const send = async (text: string) => {
     const q = text.trim();
@@ -47,28 +52,12 @@ export default function ChatPanel({ trip, onClose }: { trip: Trip; onClose: () =
     setStreaming('');
     try {
       const fresh = useApp.getState().trips.find((t) => t.id === trip.id) ?? trip;
-      let full: string;
-      if (useGrok) {
-        const r = await askGrok(
-          {
-            mode: 'chat',
-            system: `${chatSystem(fresh)}\n\n[실시간 검색] X 게시물과 웹을 찾아 최신 정보로 답해. 영업시간·휴무·대기줄·행사처럼 바뀌는 정보는 언제 기준인지 밝히고, 찾지 못했으면 솔직히 말해.`,
-            messages: history,
-            search: recentWindow(),
-          },
-          ac.signal,
-        );
-        full = tidyCitations(r.text);
-        if (r.citations.length && !/\]\(https?:/.test(full)) full += `\n\n출처: ${r.citations.slice(0, 5).map((u, i) => `[${i + 1}](${u})`).join(' ')}`;
-        full += `\n\n*Grok 실시간 검색${r.searched?.posts ? ` · X 게시물 ${r.searched.posts}개` : ''}${r.searched?.web ? ` · 웹 검색 ${r.searched.web}회` : ''}*`;
-      } else {
-        full = await runAI(settings, {
-          system: chatSystem(fresh),
-          messages: history,
-          signal: ac.signal,
-          onText: (_, f) => setStreaming(f),
-        });
-      }
+      const full = await runAI(settings, {
+        system: chatSystem(fresh),
+        messages: history,
+        signal: ac.signal,
+        onText: (_, f) => setStreaming(f),
+      });
       pushMsg({ id: uid(), role: 'assistant', content: full || '(빈 응답)', at: Date.now() });
     } catch (e) {
       const partial = streamingRef.current;
@@ -93,7 +82,7 @@ export default function ChatPanel({ trip, onClose }: { trip: Trip; onClose: () =
         <div className="min-w-0 flex-1">
           <p className="display text-[17px]">여행 비서</p>
           <p className="truncate text-[11px] text-slate-500">
-            {useGrok ? 'Grok (xAI) · X·웹 실시간 검색' : ready ? `${PROVIDER_META[settings.aiProvider].label} · ${settings.aiModels[settings.aiProvider]}` : 'API 키 필요'}
+            {ready ? `${PROVIDER_META[settings.aiProvider].label} · ${settings.aiModels[settings.aiProvider]}` : 'API 키 필요'}
           </p>
         </div>
         {trip.chat.length > 0 && (
@@ -136,24 +125,6 @@ export default function ChatPanel({ trip, onClose }: { trip: Trip; onClose: () =
       </div>
 
       <div className="safe-bottom border-t border-slate-200 dark:border-slate-800">
-        {grokOn && (
-          <div className="flex items-center gap-2 px-3 pt-2.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setLive((v) => !v)}
-              className={clsx(
-                'flex items-center gap-1 rounded-full border px-2.5 py-1 font-semibold transition-colors',
-                live
-                  ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900'
-                  : 'border-slate-300 text-slate-600 dark:border-slate-600 dark:text-slate-300',
-              )}
-              aria-pressed={live}
-            >
-              <Radar size={12} /> Grok 실시간 검색 {live ? '켜짐' : '꺼짐'}
-            </button>
-            <span className="truncate text-slate-400">{live ? 'X 게시물·웹을 찾아보고 출처와 함께 답해요' : '켜면 지금 상황(휴무·대기줄·행사)을 찾아봐요'}</span>
-          </div>
-        )}
         {ready && (
           <div className="no-scrollbar flex gap-1.5 overflow-x-auto px-3 pt-2.5">
             {QUICK_PROMPTS.map((p) => (

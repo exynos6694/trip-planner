@@ -6,10 +6,9 @@ import { toast, useApp } from '../store';
 import { fetchRate } from '../lib/external';
 import { EXPENSE_META, fmtDate, fmtMoney, today, uid, clsx } from '../lib/utils';
 import { computeDay } from '../lib/schedule';
+import { applyRateToAll, expenseHome, rateOf, setTripRate, stampRate } from '../lib/money';
 import { Modal, NumberInput, Empty, Spinner } from './ui';
 
-export const toHome = (t: Trip, amount: number, currency: string) =>
-  currency === t.homeCurrency ? amount : currency === t.localCurrency ? amount * (t.rate ?? 0) : amount;
 
 export default function BudgetTab({ trip }: { trip: Trip }) {
   const updateTrip = useApp((s) => s.updateTrip);
@@ -23,7 +22,7 @@ export default function BudgetTab({ trip }: { trip: Trip }) {
     setRateLoading(false);
     if (r) {
       updateTrip(trip.id, (t) => {
-        t.rate = r;
+        setTripRate(t, r);
         t.rateUpdatedAt = Date.now();
         t.manualRate = false;
       }, { undoable: false });
@@ -42,7 +41,7 @@ export default function BudgetTab({ trip }: { trip: Trip }) {
     const byCat = {} as Record<ExpenseCategory, number>;
     let total = 0;
     for (const e of trip.expenses) {
-      const v = toHome(trip, e.amount, e.currency);
+      const v = expenseHome(trip, e);
       total += v;
       byCat[e.category] = (byCat[e.category] ?? 0) + v;
     }
@@ -50,7 +49,7 @@ export default function BudgetTab({ trip }: { trip: Trip }) {
     // 정산
     const bal: Record<string, number> = Object.fromEntries(trip.travelers.map((n) => [n, 0]));
     for (const e of trip.expenses) {
-      const v = toHome(trip, e.amount, e.currency);
+      const v = expenseHome(trip, e);
       const split = e.split.filter((n) => n in bal);
       if (!e.paidBy || !(e.paidBy in bal) || !split.length) continue;
       bal[e.paidBy] += v;
@@ -78,6 +77,8 @@ export default function BudgetTab({ trip }: { trip: Trip }) {
     return Object.entries(g);
   }, [trip.expenses]);
 
+  // 지금 환율과 다른 환율로 고정된 현지 통화 지출 수
+  const staleRates = trip.expenses.filter((e) => e.currency === trip.localCurrency && e.rate != null && e.rate !== trip.rate).length;
   const pct = trip.budget ? Math.min(100, (stats.total / trip.budget) * 100) : 0;
   const multiCurrency = trip.localCurrency !== trip.homeCurrency;
   const H = (n: number) => fmtMoney(n, trip.homeCurrency);
@@ -159,7 +160,7 @@ export default function BudgetTab({ trip }: { trip: Trip }) {
               value={trip.rate}
               onChange={(v) =>
                 updateTrip(trip.id, (t) => {
-                  t.rate = v;
+                  setTripRate(t, v);
                   t.manualRate = true;
                 }, { undoable: false })
               }
@@ -167,6 +168,21 @@ export default function BudgetTab({ trip }: { trip: Trip }) {
             <span>{trip.homeCurrency}</span>
             {trip.manualRate && <span className="badge bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300">직접 입력</span>}
           </div>
+          <p className="mt-2 text-xs text-slate-500">
+            지출은 적은 때의 환율로 고정돼요. 환율이 바뀌어도 이미 적은 지출과 정산 금액은 그대로예요.
+            {staleRates > 0 && trip.rate ? (
+              <button
+                className="ml-1 font-semibold text-slate-900 underline underline-offset-2 dark:text-slate-100"
+                onClick={() => {
+                  if (!confirm(`${trip.localCurrency} 지출 ${staleRates}건을 지금 환율(${trip.rate})로 다시 계산할까요? 정산 금액이 바뀌어요.`)) return;
+                  updateTrip(trip.id, (t) => applyRateToAll(t));
+                  toast('모든 지출에 지금 환율을 적용했어요', 'success', { label: '실행취소', run: () => useApp.getState().undo(trip.id) });
+                }}
+              >
+                지금 환율로 모두 다시 계산
+              </button>
+            ) : null}
+          </p>
           <div className="mt-3 flex items-center gap-2 rounded-xl bg-slate-50 p-2.5 text-sm dark:bg-slate-800/60">
             <Calculator size={15} className="text-slate-400" />
             <NumberInput className="w-28 py-1" value={calc} onChange={setCalc} />
@@ -231,7 +247,7 @@ export default function BudgetTab({ trip }: { trip: Trip }) {
           byDate.map(([date, list]) => (
             <div key={date}>
               <p className="bg-slate-50 px-4 py-1.5 text-xs font-semibold text-slate-500 dark:bg-slate-800/50">
-                {fmtDate(date)} · {H(list.reduce((s, e) => s + toHome(trip, e.amount, e.currency), 0))}
+                {fmtDate(date)} · {H(list.reduce((s, e) => s + expenseHome(trip, e), 0))}
               </p>
               {list.map((e) => (
                 <button key={e.id} className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50" onClick={() => setEditing(e)}>
@@ -246,7 +262,7 @@ export default function BudgetTab({ trip }: { trip: Trip }) {
                   </span>
                   <span className="text-right">
                     <span className="block text-sm font-bold">{fmtMoney(e.amount, e.currency)}</span>
-                    {e.currency !== trip.homeCurrency && trip.rate ? <span className="block text-[11px] text-slate-400">≈ {H(toHome(trip, e.amount, e.currency))}</span> : null}
+                    {e.currency !== trip.homeCurrency && rateOf(trip, e) ? <span className="block text-[11px] text-slate-400">≈ {H(expenseHome(trip, e))}</span> : null}
                   </span>
                 </button>
               ))}
@@ -266,13 +282,15 @@ function ExpenseDialog({ trip, expense, onClose }: { trip: Trip; expense: Expens
   useEffect(() => setE(expense), [expense]);
   if (!e) return null;
   const isNew = !e.id;
+  // 고칠 때는 처음 적은 때의 환율을 지킨다 (통화를 바꾸면 지금 환율)
+  const dialogRate = expense && expense.currency === e.currency ? rateOf(trip, e) : rateOf(trip, { currency: e.currency });
   const save = () => {
     if (!e.amount) return toast('금액을 입력해 주세요', 'error');
     updateTrip(trip.id, (t) => {
-      if (isNew) t.expenses.push({ ...e, id: uid(), createdAt: Date.now() });
+      if (isNew) t.expenses.push(stampRate(t, { ...e, id: uid(), createdAt: Date.now() }));
       else {
         const i = t.expenses.findIndex((x) => x.id === e.id);
-        if (i >= 0) t.expenses[i] = e;
+        if (i >= 0) t.expenses[i] = stampRate(t, e, t.expenses[i]);
       }
     });
     onClose();
@@ -321,8 +339,10 @@ function ExpenseDialog({ trip, expense, onClose }: { trip: Trip; expense: Expens
             </div>
           )}
         </div>
-        {e.currency !== trip.homeCurrency && trip.rate ? (
-          <p className="-mt-1 text-xs text-slate-500">≈ {fmtMoney(e.amount * trip.rate, trip.homeCurrency)}</p>
+        {e.currency !== trip.homeCurrency && dialogRate ? (
+          <p className="-mt-1 text-xs text-slate-500">
+            ≈ {fmtMoney(e.amount * dialogRate, trip.homeCurrency)} · 환율 {dialogRate} {isNew ? '' : '(적은 때 기준)'}
+          </p>
         ) : null}
         <input className="input" placeholder="내용 (예: 이치란 라멘)" value={e.title} onChange={(x) => setE({ ...e, title: x.target.value })} />
         <div className="flex flex-wrap gap-1.5">

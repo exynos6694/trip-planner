@@ -6,14 +6,6 @@
 **지도는 기본으로 무료 지도(OpenStreetMap)를 씁니다.** 키, 가입, 결제 등록이 필요 없고 과금도 없습니다.
 구글 지도는 설정에서 고를 수 있는 선택 사항입니다.
 
-> **Built with Grok (xAI)** — a shared trip planner that friends use together for one trip (live itinerary, maps, budget, per-person packing lists). Grok adds what a static map can't: **what's happening right now** at each stop.
->
-> - **Grok Live Check** (per day): Grok uses the Responses API with `x_search` (last 30 days of X posts, in Japanese, Korean and English) and `web_search` to scan every stop of that day for temporary closures, holiday hours, renovations, queues, events, strikes and weather alerts. It returns a per-place status (ok / info / warn) with source links, and the result is saved into the shared trip so every traveler sees it.
-> - **Grok live search in the trip assistant**: one toggle in the chat; answers come back with X posts and web pages cited inline.
-> - **Key and budget stay on the server**: the xAI key never reaches the browser. The server fixes the model, tools and `max_turns`, estimates each call's cost (tokens + X posts fetched + web searches) and stops at a monthly USD cap (`GROK_MONTHLY_USD`).
->
-> Code: [`server/index.mjs`](server/index.mjs) (`handleGrok`), [`src/lib/grok.ts`](src/lib/grok.ts), [`src/components/GrokCheck.tsx`](src/components/GrokCheck.tsx). Setup: put `XAI_API_KEY` in `server/.env`.
-
 ## 빠르게 시작하기
 
 ```bash
@@ -38,6 +30,7 @@ npm run dev:mobile
 
 ```bash
 npm run build      # dist/ 폴더 생성
+npm test           # 병합·실행취소·시간표·환율 등 핵심 로직 테스트
 ```
 
 - **Vercel**: 저장소를 연결하면 Vite를 자동 인식합니다. 빌드 명령 `npm run build`, 출력 폴더 `dist`.
@@ -53,7 +46,7 @@ npm run build      # dist/ 폴더 생성
 - 두 사람이 동시에 고치면 항목별로 합칩니다(추가는 모두 살리고, 같은 칸을 동시에 고친 경우만 나중 저장이 이김). 인터넷이 끊겨도 계속 고칠 수 있고 다시 연결되면 맞춰집니다.
 - **입장 코드**: 초대 링크(`https://주소/#/join/코드`)로 들어오면 자동으로 채워집니다. 설정 → 함께 쓰기 → "친구 초대 링크 · QR"에서 꺼낼 수 있습니다. 코드가 틀리면 IP당 시간당 20번까지만 시도할 수 있습니다.
 - **AI**: 서버에 BAZE 키를 넣어 두면 모두 키 없이 AI를 씁니다(키는 서버에만 있고 브라우저로 내려가지 않습니다). 요금은 그 BAZE 계정으로 청구됩니다.
-- **백업**: 서버가 매일 첫 변경 전에 `server/data/backups/state-날짜.json`을 남기고 30일 보관합니다. 삭제한 여행도 30일간 `state.json`의 `deleted`에 남습니다. 공유 모드에서는 실수 방지를 위해 설정의 "전체 삭제"가 숨겨집니다.
+- **백업**: 서버가 매일 첫 변경 전에 `server/data/backups/state-날짜.json`을 남기고 30일 보관합니다. 삭제한 여행도 30일간 `state.json`의 `deleted`에 남습니다. 공유 모드에서는 실수 방지를 위해 설정의 "전체 삭제"가 숨겨집니다. 지운 여행은 설정 → 데이터 → **지운 여행**에서 누구나 되살릴 수 있습니다.
 
 ### 서버 실행
 
@@ -100,15 +93,6 @@ npm run build && COPYFILE_DISABLE=1 tar czf - dist | ssh -i ~/.ssh/<키> <사용
 ```
 
 서버 코드(`server/index.mjs`)를 바꿨다면 같은 방식으로 올린 뒤 서비스를 재시작하세요. `npm run build`가 만드는 `server/ics.mjs`(캘린더 구독용, 앱의 시간표 계산을 묶은 파일)도 함께 올립니다.
-
-## ⚡ Grok (xAI) 연동
-
-서버 `.env`에 `XAI_API_KEY`를 넣으면 켜집니다. 키는 서버에만 있고, 서버가 모델·검색 도구·검색 횟수를 정해서 xAI Responses API로 보냅니다.
-
-- **Grok 현장 체크**: 일차마다 버튼 하나로, Grok이 X 게시물(최근 30일, 일본어·한국어·영어)과 웹을 찾아 그 날 장소들의 임시휴업·정기휴일·공사·연말 영업시간·대기줄·행사·파업·날씨 경보를 확인합니다. 장소마다 문제 없음 / 알아둘 것 / 주의로 표시하고 근거 링크를 붙이며, 결과는 일정에 저장돼 함께 가는 사람 모두 봅니다. 같은 날은 10분에 한 번만 다시 확인할 수 있어요.
-- **여행 비서 Grok 실시간 검색**: 채팅에서 켜면 X와 웹을 찾아보고 출처를 붙여 답합니다 (AI 키가 따로 없어도 됨).
-- **비용 한도**: 요청마다 토큰과 검색 비용(X 게시물 $5/1000개, 웹 검색 $5/1000회)을 계산해 이번 달 합계가 `GROK_MONTHLY_USD`(기본 $5)에 닿으면 다음 달까지 멈춥니다. 마지막 한 번은 한도를 조금 넘을 수 있어요. 사용량은 설정 → Grok에서 볼 수 있습니다.
-- 모델은 `GROK_MODEL`(기본 `grok-4.7`)로 바꿀 수 있습니다.
 
 ## 🗺️ 지도: 무료 지도 vs 구글 지도
 
@@ -213,7 +197,7 @@ BAZE를 고르면 Claude 모델은 BAZE의 Anthropic 호환 주소(`…/v1/gatew
 - **준비물 추천**: 목적지, 계절, 날씨를 반영합니다.
 
 **경비**
-- 현지 통화로 기록하면 원화로 자동 환산됩니다(실시간 환율, 키 필요 없음).
+- 현지 통화로 기록하면 원화로 자동 환산됩니다(실시간 환율, 키 필요 없음). 지출은 적은 때의 환율로 고정되어, 환율이 바뀌어도 정산 금액이 달라지지 않습니다.
 - 예산 진행 바, 카테고리별 합계, 환율 계산기.
 - 정산: 누가 누구에게 얼마를 보내면 되는지 송금 목록으로 정리합니다.
 

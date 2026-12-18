@@ -12,6 +12,7 @@ import type { Trip } from './types';
 import { fmtRange } from './lib/utils';
 import { initSync } from './lib/sync';
 import { JoinGate } from './components/SharedUI';
+import ErrorBoundary from './components/ErrorBoundary';
 
 declare global {
   interface Window {
@@ -169,12 +170,15 @@ function MapsGate({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   useTheme();
+  const route = useHash();
   useEffect(() => {
     void initSync();
   }, []);
   return (
     <MapsGate>
-      <Router />
+      <ErrorBoundary resetKey={route}>
+        <Router />
+      </ErrorBoundary>
       <JoinGate />
       <Toasts />
     </MapsGate>

@@ -1,3 +1,4 @@
+import { freezeRates } from '../lib/money';
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { Modal, NumberInput, ModeIcon } from './ui';
@@ -72,6 +73,8 @@ export default function TripForm({ open, onClose, trip }: { open: boolean; onClo
         t.endDate = end;
         t.travelers = travelers.length ? travelers : ['나'];
         if (t.localCurrency !== currency) {
+          // 통화를 바꾸기 전에 기존 지출을 예전 환율로 고정해 둔다
+          freezeRates(t);
           t.localCurrency = currency;
           t.rate = undefined;
           t.manualRate = false;

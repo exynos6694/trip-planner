@@ -1,139 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { ArrowLeft, Eye, EyeOff, ExternalLink, RefreshCw, Download, Upload, Smartphone, Trash2, CheckCircle2, XCircle, Zap } from 'lucide-react';
+import { ArrowLeft, ExternalLink, RefreshCw, Download, Smartphone, CheckCircle2, XCircle, Zap } from 'lucide-react';
 import type { AIProvider, Settings, TravelMode } from '../types';
 import { DEFAULT_MODELS, engineOf, mapsKeyOf, toast, useApp, useMaps, usingServerMaps } from '../store';
-import { G_SKU_LABEL, loadGoogleServer, useGServer, type GSku } from '../lib/gquota';
 import { nav } from '../hooks/useHash';
 import { CUSTOM_PRESETS, listModels, PROVIDER_META, runAI, usingServerAI } from '../lib/ai';
-import { inviteLink, rename, serverFetch, useSync } from '../lib/sync';
+import { inviteLink, rename, useSync } from '../lib/sync';
 import { getMe } from '../lib/me';
-import { exportTripsJSON, parseImportFile, settingsLink } from '../lib/exporters';
+import { settingsLink } from '../lib/exporters';
 import { CURRENCIES, MODE_META, copyText, clsx } from '../lib/utils';
 import { Spinner, Modal } from '../components/ui';
-
-function SecretInput({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
-  const [show, setShow] = useState(false);
-  return (
-    <div className="relative">
-      <input
-        className="input pr-10 font-mono text-sm"
-        type={show ? 'text' : 'password'}
-        autoComplete="off"
-        spellCheck={false}
-        value={value}
-        placeholder={placeholder}
-        onChange={(e) => onChange(e.target.value.trim())}
-      />
-      <button type="button" className="icon-btn absolute right-1 top-1/2 h-8 w-8 -translate-y-1/2" onClick={() => setShow((s) => !s)} aria-label="보기">
-        {show ? <EyeOff size={15} /> : <Eye size={15} />}
-      </button>
-    </div>
-  );
-}
-
-/** 함께 쓰는 구글 키의 이번 달 사용량 */
-function GoogleUsage({ status }: { status: string | null }) {
-  const g = useGServer();
-  useEffect(() => {
-    void loadGoogleServer(); // 최신 숫자로
-  }, []);
-  const skus = (Object.keys(G_SKU_LABEL) as GSku[]).filter((k) => g.caps[k] != null);
-  return (
-    <div>
-      <div className="flex items-baseline justify-between gap-3">
-        <p className="text-sm font-semibold">이번 달 구글 사용량</p>
-        {status === 'ready' && (
-          <span className="flex items-center gap-1 text-xs text-emerald-600">
-            <CheckCircle2 size={13} /> 연결됨
-          </span>
-        )}
-        {status === 'error' && (
-          <span className="flex items-center gap-1 text-xs text-rose-600">
-            <XCircle size={13} /> 키 확인 필요
-          </span>
-        )}
-      </div>
-      <dl className="mt-2 divide-y divide-slate-100 dark:divide-slate-800">
-        {skus.map((k) => {
-          const used = g.used[k] ?? 0;
-          const cap = g.caps[k] ?? 0;
-          const pct = cap ? Math.min(100, (used / cap) * 100) : 100;
-          return (
-            <div key={k} className="py-2">
-              <div className="flex justify-between text-sm">
-                <dt>{G_SKU_LABEL[k]}</dt>
-                <dd className="tabular-nums text-slate-500">
-                  {used.toLocaleString()} / {cap.toLocaleString()}
-                </dd>
-              </div>
-              <div className="mt-1 h-1 rounded-full bg-slate-100 dark:bg-slate-800">
-                <div
-                  className={clsx('h-1 rounded-full', pct >= 100 ? 'bg-rose-500' : pct >= 75 ? 'bg-amber-500' : 'bg-slate-700 dark:bg-slate-300')}
-                  style={{ width: `${Math.max(pct, used ? 2 : 0)}%` }}
-                />
-              </div>
-            </div>
-          );
-        })}
-      </dl>
-      <p className="mt-2 text-xs leading-relaxed text-slate-500">
-        {g.month && `${g.month} 기준(미국 태평양 시간). `}
-        한도는 기능마다 구글 무료 사용량의 80%로 잡았어요. 한도에 닿은 기능만 그달 끝까지 무료 지도·검색으로 바뀌고, 다음 달에 다시 구글로 돌아와요.
-        구글 사진은 볼 때마다 요금이 붙어서 쓰지 않아요 — 사진과 리뷰는 장소의 '구글 지도에서 보기'로 확인하세요.
-      </p>
-    </div>
-  );
-}
-
-/** 서버의 Grok(xAI) 연결 상태와 이번 달 쓴 금액 */
-function GrokUsage() {
-  const [u, setU] = useState<{ model: string; usd: number; cap: number; calls: number } | null>(null);
-  useEffect(() => {
-    serverFetch('/api/grok/usage')
-      .then((r) => (r.ok ? r.json() : null))
-      .then(setU)
-      .catch(() => setU(null));
-  }, []);
-  const pct = u && u.cap ? Math.min(100, (u.usd / u.cap) * 100) : 0;
-  return (
-    <div>
-      <div className="flex items-baseline justify-between gap-3">
-        <p className="text-sm font-semibold">Grok (xAI) 실시간 검색</p>
-        <span className="flex items-center gap-1 text-xs text-emerald-600">
-          <CheckCircle2 size={13} /> 서버에 연결됨{u ? ` · ${u.model}` : ''}
-        </span>
-      </div>
-      <p className="mt-1 text-xs text-slate-500">
-        일정의 'Grok 현장 체크'와 여행 비서의 'Grok 실시간 검색'에 쓰여요. X 게시물과 웹을 찾아보고 출처를 붙여 답해요.
-      </p>
-      {u && (
-        <div className="mt-2">
-          <div className="flex justify-between text-xs text-slate-500">
-            <span>이번 달 {u.calls}회 사용</span>
-            <span className="tabular-nums">
-              ${u.usd.toFixed(2)} / ${u.cap}
-            </span>
-          </div>
-          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-            <div className={clsx('h-full rounded-full', pct >= 90 ? 'bg-rose-500' : 'bg-slate-900 dark:bg-slate-100')} style={{ width: `${pct}%` }} />
-          </div>
-          <p className="mt-1 text-[11px] text-slate-400">한도에 닿으면 다음 달까지 Grok 기능이 멈춰요 (서버 설정 GROK_MONTHLY_USD).</p>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Section({ title, desc, children }: { title: string; desc?: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <section className="card p-5">
-      <h2 className="display text-lg">{title}</h2>
-      {desc && <div className="mt-0.5 text-sm text-slate-500">{desc}</div>}
-      <div className="mt-4 space-y-4">{children}</div>
-    </section>
-  );
-}
+import { GoogleUsage, SecretInput, Section } from '../components/SettingsParts';
+import DataSection from '../components/DataSection';
 
 interface BIPEvent extends Event {
   prompt: () => Promise<void>;
@@ -142,8 +20,6 @@ interface BIPEvent extends Event {
 export default function SettingsPage() {
   const settings = useApp((s) => s.settings);
   const setSettings = useApp((s) => s.setSettings);
-  const trips = useApp((s) => s.trips);
-  const replaceAll = useApp((s) => s.replaceAll);
   const mapsStatus = useMaps((s) => s.status);
   const mapsError = useMaps((s) => s.error);
   const [loadedMap] = useState(() => {
@@ -153,7 +29,6 @@ export default function SettingsPage() {
   const engine = engineOf(settings);
   const serverMaps = usingServerMaps(settings);
   const mapChanged = `${engine}|${mapsKeyOf(settings)}` !== loadedMap;
-  const fileRef = useRef<HTMLInputElement>(null);
   const [models, setModels] = useState<Partial<Record<AIProvider, string[]>>>({});
   const [loadingModels, setLoadingModels] = useState(false);
   const [testing, setTesting] = useState<null | 'run' | { ok: boolean; text: string }>(null);
@@ -161,7 +36,6 @@ export default function SettingsPage() {
   const [invite, setInvite] = useState<{ link: string; qr: string | null } | null>(null);
   const sync = useSync();
   const shared = sync.mode === 'shared';
-  const grokOn = sync.grok;
   const [myName, setMyName] = useState(getMe().name);
   const serverAI = usingServerAI(settings);
   const [installEvt, setInstallEvt] = useState<BIPEvent | null>(null);
@@ -242,7 +116,7 @@ export default function SettingsPage() {
                   onClick={() => {
                     rename(myName);
                     setMyName(getMe().name);
-                    toast('이름을 바꿨어요. 앞으로 추가하는 항목에 새 이름이 붙어요.', 'success');
+                    toast('이름을 바꿨어요. 준비물 체크도 새 이름으로 옮겼어요.', 'success');
                   }}
                 >
                   저장
@@ -487,12 +361,6 @@ export default function SettingsPage() {
           </div>
         </Section>
 
-        {grokOn && (
-          <Section title="Grok">
-            <GrokUsage />
-          </Section>
-        )}
-
         <Section title="기본값">
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
@@ -564,50 +432,7 @@ export default function SettingsPage() {
           </button>
         </Section>
 
-        <Section title="데이터" desc={shared ? `여행 ${trips.length}개가 서버에 함께 저장돼요. (서버가 매일 자동 백업해요)` : `여행 ${trips.length}개가 이 브라우저에 저장되어 있어요.`}>
-          <div className="flex flex-wrap gap-2">
-            <button className="btn-outline" onClick={() => exportTripsJSON(trips, 'trip-planner-backup')} disabled={!trips.length}>
-              <Download size={15} /> 전체 백업
-            </button>
-            <button className="btn-outline" onClick={() => fileRef.current?.click()}>
-              <Upload size={15} /> 백업 불러오기
-            </button>
-            {/* 함께 쓰는 중에는 모두의 일정이 지워지므로 숨긴다 */}
-            {!shared && (
-              <button
-                className="btn-danger"
-                onClick={() => {
-                  if (!confirm('모든 여행을 삭제할까요? 되돌릴 수 없어요. (먼저 백업을 권장해요)')) return;
-                  replaceAll([]);
-                  toast('모든 여행을 삭제했어요');
-                }}
-                disabled={!trips.length}
-              >
-                <Trash2 size={15} /> 전체 삭제
-              </button>
-            )}
-            <input
-              ref={fileRef}
-              type="file"
-              accept=".json,application/json"
-              hidden
-              onChange={async (e) => {
-                const f = e.target.files?.[0];
-                e.target.value = '';
-                if (!f) return;
-                try {
-                  const list = await parseImportFile(f);
-                  const ids = new Set(trips.map((t) => t.id));
-                  const fresh = list.filter((t) => !ids.has(t.id));
-                  replaceAll([...fresh, ...trips.map((t) => list.find((x) => x.id === t.id) ?? t)]);
-                  toast(`${list.length}개 여행을 불러왔어요`, 'success');
-                } catch {
-                  toast('파일을 읽을 수 없어요', 'error');
-                }
-              }}
-            />
-          </div>
-        </Section>
+        <DataSection shared={shared} />
       </main>
 
       <Modal open={!!invite} onClose={() => setInvite(null)} title="친구 초대">
