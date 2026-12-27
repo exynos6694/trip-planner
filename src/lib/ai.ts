@@ -5,9 +5,18 @@ let sdkPromise: Promise<typeof AnthropicT> | null = null;
 const loadSDK = () => (sdkPromise ??= import('@anthropic-ai/sdk').then((m) => m.default));
 import type { AIProvider, Settings } from '../types';
 
+export interface AIImage {
+  /** 예: image/jpeg */
+  mime: string;
+  /** base64 (data: 머리말 없이) */
+  data: string;
+}
+
 export interface AIMessage {
   role: 'user' | 'assistant';
   content: string;
+  /** 함께 보낼 사진 (영수증 읽기 등). 사진을 볼 수 있는 모델이어야 한다 */
+  images?: AIImage[];
 }
 
 export interface AIRequest {
@@ -132,7 +141,15 @@ const runAnthropic = async (
     model,
     max_tokens: maxTokens,
     system,
-    messages: req.messages.map((m) => ({ role: m.role, content: m.content })),
+    messages: req.messages.map((m) => ({
+      role: m.role,
+      content: m.images?.length
+        ? [
+            ...m.images.map((im) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: im.mime as 'image/jpeg', data: im.data } })),
+            { type: 'text' as const, text: m.content },
+          ]
+        : m.content,
+    })),
     ...(effort ? { output_config: { effort } } : {}),
   };
   let full = '';
@@ -228,7 +245,15 @@ const runOpenAICompat = async (
   const body: Record<string, unknown> = {
     model,
     stream: true,
-    messages: [{ role: 'system', content: system }, ...req.messages],
+    messages: [
+      { role: 'system', content: system },
+      ...req.messages.map((m) => ({
+        role: m.role,
+        content: m.images?.length
+          ? [{ type: 'text', text: m.content }, ...m.images.map((im) => ({ type: 'image_url', image_url: { url: `data:${im.mime};base64,${im.data}` } }))]
+          : m.content,
+      })),
+    ],
   };
   if (req.json && isOpenAI) body.response_format = { type: 'json_object' };
   const headers: Record<string, string> = { 'Content-Type': 'application/json', ...extraHeaders };
@@ -268,7 +293,7 @@ const runOpenAICompat = async (
 const runGemini = async (apiKey: string, model: string, req: AIRequest): Promise<string> => {
   const body: Record<string, unknown> = {
     systemInstruction: { parts: [{ text: req.system }] },
-    contents: req.messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+    contents: req.messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [...(m.images ?? []).map((im) => ({ inlineData: { mimeType: im.mime, data: im.data } })), { text: m.content }] })),
   };
   if (req.json) body.generationConfig = { responseMimeType: 'application/json' };
   const name = model.startsWith('models/') ? model : `models/${model}`;

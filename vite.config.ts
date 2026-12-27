@@ -30,7 +30,8 @@ export default defineConfig({
         // 공유 서버 API는 서비스워커가 건드리지 않게
         navigateFallbackDenylist: [/^\/api\//],
         // 글꼴은 글자 묶음 파일이 수백 개라 미리 받지 않고, 쓴 것만 캐시에 남긴다
-        globPatterns: ['**/*.{js,css,html,svg,png}'],
+        // mjs: 무료 지도 엔진의 작업자 파일 (오프라인 지도에 필요)
+        globPatterns: ['**/*.{js,mjs,css,html,svg,png}'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         runtimeCaching: [
           {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Undo2,
@@ -17,6 +17,7 @@ import {
   Ticket,
   MessageCircle,
   Copy,
+  Download,
 } from 'lucide-react';
 import { SyncBadge, deleteWarning } from '../components/SharedUI';
 import type { Place, Trip } from '../types';
@@ -24,10 +25,10 @@ import { googleEnabledOf, toast, useApp, useMaps, useTrip, useUI, type MobileTab
 import { useIsDesktop } from '../hooks/useMedia';
 import { nav } from '../hooks/useHash';
 import { useLegComputer } from '../lib/useLegs';
-import { fetchWeather, weatherInfo, type DayWeather } from '../lib/external';
+import { fetchWeather, type DayWeather } from '../lib/external';
 import { computeDay } from '../lib/schedule';
 import { cloneTrip } from '../lib/trip';
-import { addDays, dDay, diffDays, fmtDate, fmtMin, fmtRange, gmapsDirUrl, today, MODE_META, clsx } from '../lib/utils';
+import { addDays, dDay, diffDays, fmtDate, fmtMin, fmtRange, today, MODE_META, clsx } from '../lib/utils';
 import MapView from '../components/MapView';
 import Itinerary from '../components/Itinerary';
 import BudgetTab from '../components/BudgetTab';
@@ -38,10 +39,10 @@ import ShareDialog from '../components/ShareDialog';
 import TripForm from '../components/TripForm';
 import AIPlanner from '../components/AIPlanner';
 import PlaceSearch from '../components/PlaceSearch';
-import { Menu, Empty, ModeIcon, CategoryIcon } from '../components/ui';
-import { progressOf } from '../lib/checklist';
-import { useSync } from '../lib/sync';
-import { getMe } from '../lib/me';
+import TravelNow from '../components/TravelNow';
+import OfflineMapDialog from '../components/OfflineMapDialog';
+import { useOfflineMap } from '../lib/offlineMap';
+import { Menu, Empty } from '../components/ui';
 
 type DeskTab = Exclude<MobileTab, 'map'>;
 
@@ -177,6 +178,7 @@ function TripView({ trip }: { trip: Trip }) {
                 toast('경로를 다시 계산하는 중…');
               },
             },
+            { label: '오프라인 지도', icon: <Download size={15} />, onClick: () => useOfflineMap.setState({ open: true }) },
             { label: '인쇄 · PDF 저장', icon: <Printer size={15} />, onClick: print },
             {
               label: '복제',
@@ -210,7 +212,7 @@ function TripView({ trip }: { trip: Trip }) {
       {!isDesktop && (
         <PlaceSearch bias={trip.destination} onPicked={() => set({ mobileTab: 'map' })} />
       )}
-      <TodayCard trip={trip} weather={weather} />
+      <TravelNow trip={trip} weather={weather} onShowOnMap={showOnMap} />
       <Itinerary trip={trip} weather={weather} onShowOnMap={showOnMap} />
     </div>
   );
@@ -223,6 +225,7 @@ function TripView({ trip }: { trip: Trip }) {
       <ShareDialog trip={trip} open={shareOpen} onClose={() => setShareOpen(false)} onPrint={print} />
       <TripForm open={editOpen} onClose={() => setEditOpen(false)} trip={trip} />
       <AIPlanner open={aiOpen} onClose={() => setAiOpen(false)} trip={trip} />
+      <OfflineMapDialog trip={trip} />
       <PrintView trip={trip} />
     </>
   );
@@ -307,61 +310,6 @@ function TripView({ trip }: { trip: Trip }) {
         </div>
       )}
       {dialogs}
-    </div>
-  );
-}
-
-/** 여행 중일 때: 오늘의 다음 일정 */
-function TodayCard({ trip, weather }: { trip: Trip; weather: Record<string, DayWeather> }) {
-  const d = dDay(trip.startDate, trip.endDate);
-  const idx = diffDays(trip.startDate, today());
-  const sch = useMemo(() => (d.state === 'ongoing' && trip.days[idx] ? computeDay(trip, trip.days[idx], idx) : null), [trip, d.state, idx]);
-  if (d.state === 'upcoming') {
-    const left = diffDays(today(), trip.startDate);
-    const total = trip.days.reduce((s, x) => s + x.places.length, 0);
-    // 함께 쓰기면 내 체크 기준
-    const pack = progressOf(trip, useSync.getState().mode === 'shared' ? getMe().name : '');
-    return (
-      <div className="card flex items-center gap-4 px-4 py-3">
-        <span className="display shrink-0 text-[28px] leading-none text-brand-600 dark:text-brand-400">D-{left}</span>
-        <div className="min-w-0 flex-1 border-l border-slate-200 pl-4 text-sm dark:border-slate-800">
-          <p className="font-semibold">{left <= 7 ? '곧 출발이에요. 준비물을 확인하세요' : '여행 준비 중'}</p>
-          <p className="mt-0.5 text-xs text-slate-500">
-            장소 {total}곳 · 준비물 {pack.done}/{pack.total} · 예약 {trip.reservations.length}건
-          </p>
-        </div>
-      </div>
-    );
-  }
-  if (!sch) return null;
-  const next = sch.stops.find((s) => !s.place.visited);
-  const w = weather[today()];
-  return (
-    <div className="card overflow-hidden border-slate-900 dark:border-slate-200">
-      <div className="flex items-center gap-2 bg-slate-900 px-4 py-2 text-white dark:bg-slate-100 dark:text-slate-900">
-        <span className="text-sm font-bold">오늘 · {idx + 1}일차 {fmtDate(addDays(trip.startDate, idx))}</span>
-        {w && (
-          <span className="ml-auto text-sm">
-            {weatherInfo(w.code)[0]} {Math.round(w.tmin)}°/{Math.round(w.tmax)}°
-          </span>
-        )}
-      </div>
-      {next ? (
-        <div className="flex items-center gap-3 p-3">
-          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300">
-            <CategoryIcon category={next.place.category} size={18} />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="text-xs text-slate-500">다음 일정 · {fmtMin(next.arrive)}</p>
-            <p className="display truncate text-[17px]">{next.place.name}</p>
-          </div>
-          <a className="btn-primary py-2" href={gmapsDirUrl([next.place], next.place.modeToNext ?? trip.defaultMode)} target="_blank" rel="noreferrer">
-            <ModeIcon mode={trip.defaultMode} size={15} /> 길찾기
-          </a>
-        </div>
-      ) : (
-        <p className="p-3 text-sm text-slate-500">{sch.stops.length ? '오늘 일정을 모두 마쳤어요' : '오늘은 일정이 없어요. 자유롭게 즐기세요!'}</p>
-      )}
     </div>
   );
 }

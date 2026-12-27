@@ -8,6 +8,9 @@ import { EXPENSE_META, fmtDate, fmtMoney, today, uid, clsx } from '../lib/utils'
 import { computeDay } from '../lib/schedule';
 import { applyRateToAll, expenseHome, rateOf, setTripRate, stampRate } from '../lib/money';
 import { Modal, NumberInput, Empty, Spinner } from './ui';
+import PassSection from './PassSection';
+import ReceiptButton from './ReceiptButton';
+import SettleSection from './SettleSection';
 
 
 export default function BudgetTab({ trip }: { trip: Trip }) {
@@ -46,29 +49,7 @@ export default function BudgetTab({ trip }: { trip: Trip }) {
       byCat[e.category] = (byCat[e.category] ?? 0) + v;
     }
     const planned = trip.days.reduce((s, d, i) => s + computeDay(trip, d, i).cost, 0) * trip.travelers.length;
-    // 정산
-    const bal: Record<string, number> = Object.fromEntries(trip.travelers.map((n) => [n, 0]));
-    for (const e of trip.expenses) {
-      const v = expenseHome(trip, e);
-      const split = e.split.filter((n) => n in bal);
-      if (!e.paidBy || !(e.paidBy in bal) || !split.length) continue;
-      bal[e.paidBy] += v;
-      split.forEach((n) => (bal[n] -= v / split.length));
-    }
-    const debtors = Object.entries(bal).filter(([, v]) => v < -1).map(([n, v]) => ({ n, v: -v })).sort((a, b) => b.v - a.v);
-    const creditors = Object.entries(bal).filter(([, v]) => v > 1).map(([n, v]) => ({ n, v })).sort((a, b) => b.v - a.v);
-    const transfers: { from: string; to: string; amount: number }[] = [];
-    let i = 0;
-    let j = 0;
-    while (i < debtors.length && j < creditors.length) {
-      const amt = Math.min(debtors[i].v, creditors[j].v);
-      transfers.push({ from: debtors[i].n, to: creditors[j].n, amount: amt });
-      debtors[i].v -= amt;
-      creditors[j].v -= amt;
-      if (debtors[i].v < 1) i++;
-      if (creditors[j].v < 1) j++;
-    }
-    return { total, byCat, planned, transfers, bal };
+    return { total, byCat, planned };
   }, [trip]);
 
   const byDate = useMemo(() => {
@@ -193,35 +174,31 @@ export default function BudgetTab({ trip }: { trip: Trip }) {
         </section>
       )}
 
-      {trip.travelers.length > 1 && trip.expenses.length > 0 && (
-        <section className="card p-4">
-          <p className="display mb-2 text-[17px]">정산</p>
-          <div className="mb-2 flex flex-wrap gap-1.5 text-xs">
-            {Object.entries(stats.bal).map(([n, v]) => (
-              <span key={n} className={clsx('badge', v >= 0 ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300' : 'bg-rose-50 text-rose-700 dark:bg-rose-950 dark:text-rose-300')}>
-                {n} {v >= 0 ? '+' : ''}
-                {H(v)}
-              </span>
-            ))}
-          </div>
-          {stats.transfers.length === 0 ? (
-            <p className="text-sm text-slate-500">정산할 금액이 없어요.</p>
-          ) : (
-            <ul className="space-y-1">
-              {stats.transfers.map((t, i) => (
-                <li key={i} className="flex items-center gap-2 text-sm">
-                  <b>{t.from}</b> <ArrowRight size={14} className="text-slate-400" /> <b>{t.to}</b>
-                  <span className="ml-auto font-semibold">{H(t.amount)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
+      {trip.travelers.length > 1 && trip.expenses.length > 0 && <SettleSection trip={trip} />}
+
+      <PassSection trip={trip} />
 
       <section className="card overflow-hidden">
         <div className="flex items-center px-4 py-3">
           <p className="display flex-1 text-[17px]">지출 내역 <span className="font-sans text-sm font-medium tracking-normal text-slate-400">{trip.expenses.length}</span></p>
+          <ReceiptButton
+            trip={trip}
+            className="btn-soft mr-1.5 py-1.5"
+            onRead={(r) =>
+              setEditing({
+                id: '',
+                title: r.title,
+                amount: r.amount,
+                currency: r.currency,
+                category: r.category,
+                paidBy: trip.travelers[0],
+                split: [...trip.travelers],
+                date: r.date ?? (today() >= trip.startDate && today() <= trip.endDate ? today() : trip.startDate),
+                memo: r.memo,
+                createdAt: Date.now(),
+              })
+            }
+          />
           <button
             className="btn-primary py-1.5"
             onClick={() =>

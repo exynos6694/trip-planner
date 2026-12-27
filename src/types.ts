@@ -111,6 +111,16 @@ export interface Expense {
   by?: string;
 }
 
+/** 송금 완료 기록: from이 to에게 amount(홈 통화)를 보냈다 */
+export interface Settlement {
+  id: string;
+  from: string;
+  to: string;
+  amount: number;
+  at: number;
+  by?: string;
+}
+
 export interface ChecklistItem {
   id: string;
   text: string;
@@ -137,6 +147,32 @@ export interface Reservation {
   memo?: string;
   cost?: number;
   currency?: string;
+  by?: string;
+}
+
+/** 패스로 타지만 일정에는 없는 탑승 (공항 왕복 등) */
+export interface PassRide {
+  id: string;
+  title: string;
+  /** 1인 1회 요금 (현지 통화) */
+  fare: number;
+  count?: number;
+}
+
+/** 교통패스 (손익 계산용) */
+export interface TransitPass {
+  id: string;
+  name: string;
+  /** 1인 가격 */
+  price: number;
+  currency: string;
+  /** 쓰기 시작하는 일차 (0부터) */
+  startDay: number;
+  /** 유효 일수 */
+  days: number;
+  rides: PassRide[];
+  /** 이 패스로 못 타는 구간. 키: `${출발장소id}>${도착장소id}` */
+  skip?: Record<string, true>;
   by?: string;
 }
 
@@ -177,11 +213,17 @@ export interface Trip {
   days: Day[];
   wishlist: Place[];
   expenses: Expense[];
+  /** 정산에서 송금을 마친 기록 */
+  settlements?: Settlement[];
   checklist: ChecklistItem[];
   reservations: Reservation[];
   notes: string;
   legs: Record<string, Leg>;
   legNotes?: Record<string, LegNote>;
+  /** 교통패스 손익 계산 */
+  passes?: TransitPass[];
+  /** 직접 적은 구간 요금 (1인, 현지 통화). 키는 legNotes와 같다 */
+  fares?: Record<string, number>;
   chat: ChatMsg[];
   coverUrl?: string;
   /** 여행을 만든 사람 (공유 모드) */

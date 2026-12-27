@@ -1,6 +1,6 @@
 /** 무료 지도 엔진: MapLibre + OpenFreeMap (키·가입·결제 없음, OpenStreetMap 데이터) */
 import { useEffect, useRef, useState } from 'react';
-import { AttributionControl, LngLatBounds, Map as MLMap, Marker, setWorkerUrl, type GeoJSONSource, type MapGeoJSONFeature } from 'maplibre-gl';
+import { addProtocol, AttributionControl, LngLatBounds, Map as MLMap, Marker, setWorkerUrl, type GeoJSONSource, type MapGeoJSONFeature } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { WifiOff } from 'lucide-react';
@@ -9,16 +9,16 @@ import { useApp, useUI } from '../store';
 import { CATEGORY_META, dayColor, clsx } from '../lib/utils';
 import { makePlace } from '../lib/trip';
 import { categoryFromTileClass, placeFromTilePoi, reverseName } from '../lib/osm';
+import { OFFLINE_PROTOCOL, OFM_STYLES, offlineProtocol, offlineTransform } from '../lib/offlineMap';
 import { useMedia } from '../hooks/useMedia';
 import MapChrome, { useMapModel, type Segment } from './MapChrome';
 import { Spinner } from './ui';
 
 setWorkerUrl(workerUrl);
+// 지도 자원을 기기에 담아 두고 오프라인에서도 꺼내 쓴다 (lib/offlineMap)
+addProtocol(OFFLINE_PROTOCOL, offlineProtocol);
 
-const STYLE = {
-  light: 'https://tiles.openfreemap.org/styles/liberty',
-  dark: 'https://tiles.openfreemap.org/styles/dark',
-};
+const STYLE = OFM_STYLES;
 
 /** 밝은 지도의 바탕색을 종이 톤으로 차분하게 (경로 색이 더 잘 보이게) */
 const PAPER: Record<string, string> = {
@@ -166,6 +166,7 @@ export default function FreeMap({ trip, className, notice }: { trip: Trip; class
     const map = new MLMap({
       container: box.current!,
       style,
+      transformRequest: offlineTransform,
       ...initial,
       attributionControl: false,
       dragRotate: false,
@@ -362,7 +363,7 @@ export default function FreeMap({ trip, className, notice }: { trip: Trip; class
           <div>
             <WifiOff className="mx-auto mb-2 text-slate-400" size={32} />
             <p className="font-semibold">지도를 불러오지 못했어요</p>
-            <p className="mt-1 text-sm text-slate-500">인터넷 연결을 확인해 주세요. 일정·경비 기능은 그대로 쓸 수 있어요.</p>
+            <p className="mt-1 text-sm text-slate-500">인터넷 연결을 확인해 주세요. 일정·경비 기능은 그대로 쓸 수 있어요. 연결될 때 지도 오른쪽의 내려받기 버튼으로 저장해 두면 오프라인에서도 보여요.</p>
             <button className="btn-outline mt-3" onClick={() => location.reload()}>
               다시 시도
             </button>

@@ -94,11 +94,26 @@ export const cloneTrip = (t: Trip): Trip => {
   c.id = uid();
   c.title = `${t.title} (복사본)`;
   c.createdAt = c.updatedAt = Date.now();
+  const ids = new Map<string, string>();
+  const renew = (p: Place) => {
+    const id = uid();
+    ids.set(p.id, id);
+    p.id = id;
+  };
   c.days.forEach((d) => {
     d.id = uid();
-    d.places.forEach((p) => (p.id = uid()));
+    d.places.forEach(renew);
   });
-  c.wishlist.forEach((p) => (p.id = uid()));
+  c.wishlist.forEach(renew);
+  // 장소 id로 묶인 구간 정보(이동 안내, 요금, 패스 제외 구간)가 복사본에서도 이어지게
+  const rekey = <V,>(m?: Record<string, V>) =>
+    m && Object.fromEntries(Object.entries(m).map(([k, v]) => [k.split('>').map((x) => ids.get(x) ?? x).join('>'), v]));
+  if (c.legNotes) c.legNotes = rekey(c.legNotes);
+  if (c.fares) c.fares = rekey(c.fares);
+  c.passes?.forEach((p) => {
+    p.id = uid();
+    if (p.skip) p.skip = rekey(p.skip);
+  });
   return c;
 };
 

@@ -1,9 +1,10 @@
 import { useMemo } from 'react';
-import { LocateFixed, Maximize2, X } from 'lucide-react';
+import { Download, LocateFixed, Maximize2, X } from 'lucide-react';
 import type { Place, Trip } from '../types';
 import { toast, useUI } from '../store';
 import { decodePolyline, type LatLng } from '../lib/geo';
 import { getLeg } from '../lib/schedule';
+import { useOfflineMap } from '../lib/offlineMap';
 import { dayColor, clsx } from '../lib/utils';
 import { CategoryIcon } from './ui';
 import PlaceCard from './PlaceCard';
@@ -78,6 +79,7 @@ const ctrlBtn =
 /** 지도 위에 올라가는 검색창·일차 필터·버튼·장소 카드 */
 export default function MapChrome({ trip, selected, notice }: { trip: Trip; selected: Place | null; notice?: React.ReactNode }) {
   const { selectedDay, preview, nearby, nearbyLabel, set } = useUI();
+  const offlineSaved = useOfflineMap((s) => !!s.meta[trip.id]);
 
   return (
     <>
@@ -110,6 +112,10 @@ export default function MapChrome({ trip, selected, notice }: { trip: Trip; sele
         </button>
         <button className={ctrlBtn} onClick={() => useUI.getState().requestFit()} title="전체 보기" aria-label="전체 보기">
           <Maximize2 size={17} />
+        </button>
+        <button className={clsx(ctrlBtn, 'relative')} onClick={() => useOfflineMap.setState({ open: true })} title="오프라인 지도" aria-label="오프라인 지도">
+          <Download size={17} />
+          {offlineSaved && <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-emerald-500" />}
         </button>
       </div>
 

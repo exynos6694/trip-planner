@@ -203,7 +203,7 @@ const pushDelete = async (id: string) => {
 /* ---------------- 받기 ---------------- */
 
 // 장소·일정 등 사람이 고친 내용이 바뀌었는지 (경로 계산 캐시 같은 건 알리지 않음)
-const meaningful = (t?: Trip) => (t ? JSON.stringify([t.title, t.days, t.wishlist, t.expenses, t.checklist, t.reservations, t.notes, t.startDate, t.endDate]) : '');
+const meaningful = (t?: Trip) => (t ? JSON.stringify([t.title, t.days, t.wishlist, t.expenses, t.settlements, t.checklist, t.reservations, t.notes, t.startDate, t.endDate]) : '');
 const lastNotice = new Map<string, number>();
 const notify = (by: string, text: string) => {
   if (!by || by === getMe().name) return;
