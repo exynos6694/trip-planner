@@ -88,13 +88,13 @@ trip.example.com {
 }
 ```
 
-- 화면만 다시 올리기:
+- 새 버전 올리기 (서버의 `~/trip-planner`, 서비스 이름 `trip-planner`, 비밀번호 없는 `sudo` 기준):
 
 ```bash
-npm run build && COPYFILE_DISABLE=1 tar czf - dist | ssh -i ~/.ssh/<키> <사용자>@<서버> 'cd ~/trip-planner && rm -rf dist.new && mkdir dist.new && tar xzf - -C dist.new --strip-components=1 && rm -rf dist.old && mv dist dist.old && mv dist.new dist && rm -rf dist.old'
+scripts/deploy.sh <사용자>@<서버> https://<사이트 주소> ~/.ssh/<키>
 ```
 
-서버 코드(`server/index.mjs`)를 바꿨다면 같은 방식으로 올린 뒤 서비스를 재시작하세요. `npm run build`가 만드는 `server/ics.mjs`(캘린더 구독용, 앱의 시간표 계산을 묶은 파일)도 함께 올립니다.
+테스트와 빌드를 거쳐 올린 뒤, 서버에서 일정 사본으로 새 버전을 먼저 띄워 보고, 지금 버전과 일정을 백업하고 바꿉니다. 바꾼 뒤 사이트가 이상하면 예전 버전으로 되돌립니다. 교체는 서버가 혼자 하므로 도중에 내 컴퓨터의 연결이 끊겨도 됩니다. 백업은 `dist.prev-<시각>`, `server/index.mjs.bak-<시각>`, `server/data/state.before-deploy-<시각>.json`에 남습니다.
 
 ## 🗺️ 지도: 무료 지도 vs 구글 지도
 
@@ -250,4 +250,6 @@ src/
 server/
   index.mjs     공유 서버 (일정 저장·실시간 전송·AI 중계·구글 지도 줄인 링크·정적 파일)
   ics.mjs       자동 생성 (src/lib/ics.ts를 묶은 것, 캘린더 구독용)
+scripts/
+  deploy.sh     서버에 새 버전 올리기 (교체와 되돌리기는 서버에서 deploy-remote.sh가 한다)
 ```
