@@ -1,21 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Plus, RefreshCw, Trash2, ArrowRight, Pencil, Calculator } from 'lucide-react';
+import { Plus, RefreshCw, ArrowRight, Calculator } from 'lucide-react';
 import { By } from './SharedUI';
 import type { Expense, ExpenseCategory, Trip } from '../types';
-import { toast, useApp } from '../store';
+import { openExpense, toast, useApp } from '../store';
 import { fetchRate } from '../lib/external';
-import { EXPENSE_META, fmtDate, fmtMoney, today, uid, clsx } from '../lib/utils';
+import { EXPENSE_META, fmtDate, fmtMoney, clsx } from '../lib/utils';
 import { computeDay } from '../lib/schedule';
-import { applyRateToAll, expenseHome, rateOf, setTripRate, stampRate } from '../lib/money';
-import { Modal, NumberInput, Empty, Spinner } from './ui';
+import { newExpense } from '../lib/expense';
+import { applyRateToAll, expenseHome, rateOf, setTripRate } from '../lib/money';
+import { NumberInput, Empty, Spinner } from './ui';
 import PassSection from './PassSection';
 import ReceiptButton from './ReceiptButton';
 import SettleSection from './SettleSection';
-
+import WhoAmI from './WhoAmI';
 
 export default function BudgetTab({ trip }: { trip: Trip }) {
   const updateTrip = useApp((s) => s.updateTrip);
-  const [editing, setEditing] = useState<Expense | null>(null);
   const [rateLoading, setRateLoading] = useState(false);
   const [calc, setCalc] = useState<number | undefined>(1000);
 
@@ -63,9 +63,11 @@ export default function BudgetTab({ trip }: { trip: Trip }) {
   const pct = trip.budget ? Math.min(100, (stats.total / trip.budget) * 100) : 0;
   const multiCurrency = trip.localCurrency !== trip.homeCurrency;
   const H = (n: number) => fmtMoney(n, trip.homeCurrency);
+  const isEveryone = (e: Expense) => e.split.length === trip.travelers.length && trip.travelers.every((n) => e.split.includes(n));
 
   return (
     <div className="space-y-3">
+      <WhoAmI trip={trip} />
       <section className="card p-4">
         <div className="flex items-end justify-between gap-2">
           <div>
@@ -106,6 +108,12 @@ export default function BudgetTab({ trip }: { trip: Trip }) {
             {multiCurrency && trip.rate ? ` ≈ ${H(stats.planned * trip.rate)}` : ''}
           </p>
         )}
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          <button className="btn-primary" onClick={() => openExpense(newExpense(trip))}>
+            <Plus size={16} /> 지출 추가
+          </button>
+          <ReceiptButton trip={trip} className="btn-outline" />
+        </div>
         {Object.keys(stats.byCat).length > 0 && (
           <div className="mt-4 space-y-1.5">
             {(Object.entries(stats.byCat) as [ExpenseCategory, number][])
@@ -174,50 +182,14 @@ export default function BudgetTab({ trip }: { trip: Trip }) {
         </section>
       )}
 
-      {trip.travelers.length > 1 && trip.expenses.length > 0 && <SettleSection trip={trip} />}
+      <SettleSection trip={trip} />
 
       <PassSection trip={trip} />
 
       <section className="card overflow-hidden">
-        <div className="flex items-center px-4 py-3">
-          <p className="display flex-1 text-[17px]">지출 내역 <span className="font-sans text-sm font-medium tracking-normal text-slate-400">{trip.expenses.length}</span></p>
-          <ReceiptButton
-            trip={trip}
-            className="btn-soft mr-1.5 py-1.5"
-            onRead={(r) =>
-              setEditing({
-                id: '',
-                title: r.title,
-                amount: r.amount,
-                currency: r.currency,
-                category: r.category,
-                paidBy: trip.travelers[0],
-                split: [...trip.travelers],
-                date: r.date ?? (today() >= trip.startDate && today() <= trip.endDate ? today() : trip.startDate),
-                memo: r.memo,
-                createdAt: Date.now(),
-              })
-            }
-          />
-          <button
-            className="btn-primary py-1.5"
-            onClick={() =>
-              setEditing({
-                id: '',
-                title: '',
-                amount: 0,
-                currency: trip.localCurrency,
-                category: 'food',
-                paidBy: trip.travelers[0],
-                split: [...trip.travelers],
-                date: today() >= trip.startDate && today() <= trip.endDate ? today() : trip.startDate,
-                createdAt: Date.now(),
-              })
-            }
-          >
-            <Plus size={15} /> 지출 추가
-          </button>
-        </div>
+        <p className="display px-4 py-3 text-[17px]">
+          지출 내역 <span className="font-sans text-sm font-medium tracking-normal text-slate-400">{trip.expenses.length}</span>
+        </p>
         {byDate.length === 0 ? (
           <Empty title="아직 기록한 지출이 없어요" desc="항공권·숙소부터 현지에서 쓴 돈까지 기록해 보세요." />
         ) : (
@@ -227,13 +199,13 @@ export default function BudgetTab({ trip }: { trip: Trip }) {
                 {fmtDate(date)} · {H(list.reduce((s, e) => s + expenseHome(trip, e), 0))}
               </p>
               {list.map((e) => (
-                <button key={e.id} className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50" onClick={() => setEditing(e)}>
+                <button key={e.id} className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50" onClick={() => openExpense(e)}>
                   <span className="w-1 self-stretch shrink-0 rounded-full" style={{ background: EXPENSE_META[e.category].color }} title={EXPENSE_META[e.category].label} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold">{e.title || EXPENSE_META[e.category].label}</span>
                     <span className="block text-xs text-slate-500">
-                      {e.paidBy ? `${e.paidBy} 결제` : ''}
-                      {trip.travelers.length > 1 && e.split.length ? ` · ${e.split.length === trip.travelers.length ? '전원' : e.split.join(', ')} 분담` : ''}
+                      {e.paidBy ? `${e.paidBy} 결제` : <b className="font-semibold text-amber-700 dark:text-amber-300">결제한 사람 없음</b>}
+                      {trip.travelers.length > 1 && e.split.length ? ` · ${isEveryone(e) ? '전원' : e.split.join(', ')} 분담` : ''}
                       <By name={e.by} className="ml-1.5" />
                     </span>
                   </span>
@@ -247,121 +219,6 @@ export default function BudgetTab({ trip }: { trip: Trip }) {
           ))
         )}
       </section>
-
-      <ExpenseDialog trip={trip} expense={editing} onClose={() => setEditing(null)} />
     </div>
-  );
-}
-
-function ExpenseDialog({ trip, expense, onClose }: { trip: Trip; expense: Expense | null; onClose: () => void }) {
-  const updateTrip = useApp((s) => s.updateTrip);
-  const [e, setE] = useState<Expense | null>(expense);
-  useEffect(() => setE(expense), [expense]);
-  if (!e) return null;
-  const isNew = !e.id;
-  // 고칠 때는 처음 적은 때의 환율을 지킨다 (통화를 바꾸면 지금 환율)
-  const dialogRate = expense && expense.currency === e.currency ? rateOf(trip, e) : rateOf(trip, { currency: e.currency });
-  const save = () => {
-    if (!e.amount) return toast('금액을 입력해 주세요', 'error');
-    updateTrip(trip.id, (t) => {
-      if (isNew) t.expenses.push(stampRate(t, { ...e, id: uid(), createdAt: Date.now() }));
-      else {
-        const i = t.expenses.findIndex((x) => x.id === e.id);
-        if (i >= 0) t.expenses[i] = stampRate(t, e, t.expenses[i]);
-      }
-    });
-    onClose();
-  };
-  return (
-    <Modal
-      open={!!expense}
-      onClose={onClose}
-      title={isNew ? '지출 추가' : (
-        <span className="flex items-center gap-1.5">
-          <Pencil size={16} /> 지출 수정
-        </span>
-      )}
-      footer={
-        <>
-          {!isNew && (
-            <button
-              className="btn-danger mr-auto"
-              onClick={() => {
-                updateTrip(trip.id, (t) => void (t.expenses = t.expenses.filter((x) => x.id !== e.id)));
-                onClose();
-              }}
-            >
-              <Trash2 size={15} /> 삭제
-            </button>
-          )}
-          <button className="btn-ghost" onClick={onClose}>
-            취소
-          </button>
-          <button className="btn-primary" onClick={save}>
-            저장
-          </button>
-        </>
-      }
-    >
-      <div className="space-y-3">
-        <div className="flex gap-2">
-          <NumberInput className="flex-1 text-lg font-bold" value={e.amount || undefined} onChange={(v) => setE({ ...e, amount: v ?? 0 })} placeholder="금액" />
-          {trip.localCurrency !== trip.homeCurrency && (
-            <div className="flex overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700">
-              {[trip.localCurrency, trip.homeCurrency].map((c) => (
-                <button key={c} className={clsx('px-3 text-sm font-semibold', e.currency === c ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-500')} onClick={() => setE({ ...e, currency: c })}>
-                  {c}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-        {e.currency !== trip.homeCurrency && dialogRate ? (
-          <p className="-mt-1 text-xs text-slate-500">
-            ≈ {fmtMoney(e.amount * dialogRate, trip.homeCurrency)} · 환율 {dialogRate} {isNew ? '' : '(적은 때 기준)'}
-          </p>
-        ) : null}
-        <input className="input" placeholder="내용 (예: 이치란 라멘)" value={e.title} onChange={(x) => setE({ ...e, title: x.target.value })} />
-        <div className="flex flex-wrap gap-1.5">
-          {(Object.keys(EXPENSE_META) as ExpenseCategory[]).map((c) => (
-            <button key={c} className={e.category === c ? 'chip chip-on' : 'chip'} onClick={() => setE({ ...e, category: c })}>
-              <span className="h-2 w-2 rounded-full" style={{ background: EXPENSE_META[c].color }} /> {EXPENSE_META[c].label}
-            </button>
-          ))}
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          <div>
-            <label className="label">날짜</label>
-            <input type="date" className="input" value={e.date} onChange={(x) => x.target.value && setE({ ...e, date: x.target.value })} />
-          </div>
-          {trip.travelers.length > 1 && (
-            <div>
-              <label className="label">결제한 사람</label>
-              <select className="input" value={e.paidBy} onChange={(x) => setE({ ...e, paidBy: x.target.value })}>
-                {trip.travelers.map((n) => (
-                  <option key={n}>{n}</option>
-                ))}
-              </select>
-            </div>
-          )}
-        </div>
-        {trip.travelers.length > 1 && (
-          <div>
-            <label className="label">나눠 낼 사람</label>
-            <div className="flex flex-wrap gap-1.5">
-              {trip.travelers.map((n) => (
-                <button
-                  key={n}
-                  className={e.split.includes(n) ? 'chip chip-on' : 'chip'}
-                  onClick={() => setE({ ...e, split: e.split.includes(n) ? e.split.filter((x) => x !== n) : [...e.split, n] })}
-                >
-                  {n}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-    </Modal>
   );
 }

@@ -31,6 +31,7 @@ import { toast, useApp, useMaps, useUI } from '../store';
 import { aiConfigured, extractJSON, runAI } from '../lib/ai';
 import { applyMoves, movesPrompt, type AIMoveItem } from '../lib/moves';
 import { nav } from '../hooks/useHash';
+import { useStable } from '../hooks/useStable';
 import { computeDay, type DaySchedule } from '../lib/schedule';
 import { movePlace } from '../lib/actions';
 import { optimizeOrder, totalDistance } from '../lib/geo';
@@ -48,9 +49,15 @@ import {
 } from '../lib/utils';
 import type { DayWeather } from '../lib/external';
 import { weatherInfo } from '../lib/external';
-import { Menu, Empty, Spinner, CategoryIcon } from './ui';
+import { mergeText } from '../lib/text';
+import { CommitInput, CommitTextarea, Menu, Empty, Spinner, CategoryIcon } from './ui';
 import FillDayDialog from './FillDayDialog';
 import { SortablePlace } from './ItineraryRows';
+
+// 그릴 때마다 새로 만들면 끌기 손잡이가 모두 바뀐 것으로 보여 모든 줄을 다시 그린다
+const MOUSE = { activationConstraint: { distance: 6 } };
+const TOUCH = { activationConstraint: { delay: 180, tolerance: 6 } };
+const KEYS = { coordinateGetter: sortableKeyboardCoordinates };
 
 const WISH = 'container:wish';
 const dayCid = (i: number) => `container:day:${i}`;
@@ -65,7 +72,7 @@ export default function Itinerary({
   onShowOnMap: (p: Place) => void;
 }) {
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const collapsed = useUI((s) => s.collapsed);
   const [fillDay, setFillDay] = useState<number | null>(null);
   const [wishOpen, setWishOpen] = useState(true);
   const selectedDay = useUI((s) => s.selectedDay);
@@ -73,9 +80,9 @@ export default function Itinerary({
   const schedules = useMemo(() => trip.days.map((d, i) => computeDay(trip, d, i)), [trip]);
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 6 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    useSensor(PointerSensor, MOUSE),
+    useSensor(TouchSensor, TOUCH),
+    useSensor(KeyboardSensor, KEYS),
   );
 
   const containerOf = (id: string): number | null => {
@@ -103,6 +110,16 @@ export default function Itinerary({
     movePlace(trip.id, aid, to, overIdx >= 0 ? overIdx : list.length);
   };
 
+  // 여행 중에는 지난 날을 접어 두고 오늘부터 보이게 한다 (직접 펼치거나 접은 날은 그대로)
+  const now = today();
+  const ongoing = now >= trip.startDate && now <= trip.endDate;
+  const isCollapsed = (dayId: string, i: number) => collapsed[dayId] ?? (ongoing && addDays(trip.startDate, i) < now);
+
+  const toggle = useStable((i: number) => {
+    const { id } = trip.days[i];
+    useUI.getState().set({ collapsed: { ...collapsed, [id]: !isCollapsed(id, i) } });
+  });
+
   const activePlace = activeId ? [...trip.days.flatMap((d) => d.places), ...trip.wishlist].find((p) => p.id === activeId) : null;
 
   return (
@@ -115,10 +132,11 @@ export default function Itinerary({
             index={i}
             schedule={schedules[i]}
             weather={weather[addDays(trip.startDate, i)]}
-            collapsed={!!collapsed[day.id]}
+            collapsed={isCollapsed(day.id, i)}
             highlighted={selectedDay === i}
-            onToggle={() => setCollapsed((c) => ({ ...c, [day.id]: !c[day.id] }))}
-            onFill={() => setFillDay(i)}
+            isToday={addDays(trip.startDate, i) === now}
+            onToggle={toggle}
+            onFill={setFillDay}
             onShowOnMap={onShowOnMap}
           />
         ))}
@@ -178,6 +196,7 @@ const DaySection = memo(function DaySection({
   weather,
   collapsed,
   highlighted,
+  isToday,
   onToggle,
   onFill,
   onShowOnMap,
@@ -188,17 +207,17 @@ const DaySection = memo(function DaySection({
   weather?: DayWeather;
   collapsed: boolean;
   highlighted: boolean;
-  onToggle: () => void;
-  onFill: () => void;
+  isToday: boolean;
+  onToggle: (index: number) => void;
+  onFill: (index: number) => void;
   onShowOnMap: (p: Place) => void;
 }) {
   const day = trip.days[index];
   const updateTrip = useApp((s) => s.updateTrip);
   const date = addDays(trip.startDate, index);
-  const isToday = date === today();
   const color = dayColor(index);
   const [editTitle, setEditTitle] = useState(false);
-  const [noteOpen, setNoteOpen] = useState(!!day.note);
+  const [noteOpen, setNoteOpen] = useState(false);
   const settings = useApp((s) => s.settings);
   const google = useMaps((s) => s.status === 'ready');
   const [movesBusy, setMovesBusy] = useState(false);
@@ -209,13 +228,14 @@ const DaySection = memo(function DaySection({
     if (day.places.length < 2) return toast('장소가 2곳 이상일 때 쓸 수 있어요');
     if (!aiConfigured(settings)) return toast('설정에서 AI 키를 넣으면 쓸 수 있어요', 'info', { label: '설정', run: () => nav('/settings') });
     setMovesBusy(true);
+    const asked = day.places.map((p) => p.id);
     try {
       const { system, user } = movesPrompt(trip, index);
       const text = await runAI(settings, { system, messages: [{ role: 'user', content: user }], json: true });
       const moves = extractJSON<{ moves?: AIMoveItem[] }>(text).moves ?? [];
       let n = 0;
       updateTrip(trip.id, (t) => {
-        n = applyMoves(t, index, moves);
+        n = applyMoves(t, index, moves, asked);
       });
       if (n) toast(`${n}개 구간에 이동 방법을 넣었어요`, 'success', { label: '실행취소', run: () => useApp.getState().undo(trip.id) });
       else toast('AI가 이동 방법을 주지 않았어요. 다시 시도해 주세요', 'error');
@@ -257,7 +277,7 @@ const DaySection = memo(function DaySection({
           style={{ color }}
           onClick={(e) => {
             e.stopPropagation();
-            onToggle();
+            onToggle(index);
           }}
           title={collapsed ? '펼치기' : '접기'}
         >
@@ -279,21 +299,20 @@ const DaySection = memo(function DaySection({
             )}
           </div>
           {editTitle ? (
-            <input
-              autoFocus
-              className="input mt-1 py-1 text-sm"
-              defaultValue={day.title}
-              placeholder="이 날의 테마 (예: 시내 투어)"
-              onClick={(e) => e.stopPropagation()}
-              onBlur={(e) => {
-                const v = e.target.value.trim();
-                updateTrip(trip.id, (t) => {
-                  t.days[index].title = v || undefined;
-                });
-                setEditTitle(false);
-              }}
-              onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && (e.target as HTMLInputElement).blur()}
-            />
+            <div onClick={(e) => e.stopPropagation()}>
+              <CommitInput
+                autoFocus
+                className="mt-1 py-1 text-sm"
+                value={day.title}
+                placeholder="이 날의 테마 (예: 시내 투어)"
+                onCommit={(v) =>
+                  updateTrip(trip.id, (t) => {
+                    t.days[index].title = v.trim() || undefined;
+                  })
+                }
+                onDone={() => setEditTitle(false)}
+              />
+            </div>
           ) : (
             <button
               className="block max-w-full truncate text-left text-sm text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
@@ -314,7 +333,7 @@ const DaySection = memo(function DaySection({
               </button>
             }
             items={[
-              { label: 'AI로 이 날 채우기', icon: <CalendarPlus size={15} />, onClick: onFill },
+              { label: 'AI로 이 날 채우기', icon: <CalendarPlus size={15} />, onClick: () => onFill(index) },
               { label: 'AI 이동 안내 (노선·환승)', icon: <TramFront size={15} />, onClick: aiMoves, hidden: day.places.length < 2 },
               { label: '동선 최적화', icon: <Route size={15} />, onClick: optimize },
               {
@@ -379,19 +398,18 @@ const DaySection = memo(function DaySection({
               </button>
             )}
           </div>
-          {noteOpen && (
+          {(noteOpen || !!day.note) && (
             <div className="px-3 py-2 pl-16">
-              <textarea
-                className="input min-h-14 py-1.5 text-sm"
+              <CommitTextarea
+                className="min-h-14 py-1.5 text-sm"
                 placeholder="이 날의 메모 (예약 시간, 준비물 등)"
-                defaultValue={day.note}
-                onBlur={(e) => {
-                  const v = e.target.value.trim();
+                value={day.note}
+                onCommit={(next, base) =>
                   updateTrip(trip.id, (t) => {
-                    t.days[index].note = v || undefined;
-                  });
-                  if (!v) setNoteOpen(false);
-                }}
+                    t.days[index].note = mergeText(base, next, t.days[index].note ?? '').trim() || undefined;
+                  })
+                }
+                onDone={(text) => setNoteOpen(!!text.trim())}
               />
             </div>
           )}
@@ -401,7 +419,7 @@ const DaySection = memo(function DaySection({
                 title="아직 비어 있는 날이에요"
                 desc="장소를 검색하거나, 다른 날에서 끌어오거나, AI에게 맡겨보세요."
                 action={
-                  <button className="btn-outline" onClick={onFill}>
+                  <button className="btn-outline" onClick={() => onFill(index)}>
                     <CalendarPlus size={15} /> AI로 채우기
                   </button>
                 }

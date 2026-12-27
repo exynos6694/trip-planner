@@ -127,12 +127,27 @@ export const currencyForCountry = (cc?: string) => (cc && COUNTRY_CURRENCY[cc.to
 
 const ZERO_DECIMAL = new Set(['KRW', 'JPY', 'VND', 'IDR', 'HUF', 'CLP', 'TWD', 'MNT', 'LAK', 'KHR']);
 
+// 숫자 서식기는 만들 때마다 느려서 미리 하나씩만 만든다 (일정 화면 하나에 수십 번 쓴다)
+const wholeFmt = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 0 });
+const centFmt = new Intl.NumberFormat('ko-KR', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+
 export const fmtMoney = (n: number, currency: string) => {
   if (!Number.isFinite(n)) n = 0;
   const sym = CURRENCIES.find((c) => c.code === currency)?.symbol ?? currency + ' ';
-  const digits = ZERO_DECIMAL.has(currency) ? 0 : 2;
-  const v = Math.abs(n).toLocaleString('ko-KR', { minimumFractionDigits: 0, maximumFractionDigits: digits });
+  const v = (ZERO_DECIMAL.has(currency) ? wholeFmt : centFmt).format(Math.abs(n));
   return `${n < 0 ? '-' : ''}${sym}${v}`;
+};
+
+/* ---------------- 말 ---------------- */
+
+/** 받침에 맞는 조사: josa('민수', '을/를') → '를'. 한글이나 숫자로 끝나지 않아 알 수 없으면 둘 다 적는다 */
+export const josa = (word: string, pair: '을/를' | '이/가' | '으로/로') => {
+  const [withBatchim, without] = pair.split('/');
+  const ch = word.replace(/[^\p{L}\p{N}]+$/u, '').slice(-1);
+  const n = ch.charCodeAt(0) - 0xac00;
+  const batchim = n >= 0 && n < 11172 ? n % 28 : /\d/.test(ch) ? [21, 8, 0, 16, 0, 0, 1, 8, 8, 0][+ch] : -1; // 숫자는 읽는 소리로 (3 → 삼)
+  if (batchim < 0) return pair === '으로/로' ? '(으)로' : `${withBatchim}(${without})`;
+  return batchim === 0 || (pair === '으로/로' && batchim === 8) ? without : withBatchim;
 };
 
 /* ---------------- 라벨 ---------------- */
@@ -211,11 +226,12 @@ export const copyText = async (text: string) => {
   }
 };
 
+/** 구글 지도에서 이 장소 열기. 장소 ID를 모르면 이름이 엉뚱한 곳을 찾지 않게 그 좌표 둘레에서 찾는다 */
 export const gmapsPlaceUrl = (p: { name: string; lat: number; lng: number; placeId?: string; mapsUrl?: string }) =>
   p.mapsUrl ||
-  `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name)}&query=${p.lat},${p.lng}${
-    p.placeId ? `&query_place_id=${p.placeId}` : ''
-  }`;
+  (p.placeId
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name)}&query_place_id=${p.placeId}`
+    : `https://www.google.com/maps/search/${encodeURIComponent(p.name)}/@${p.lat},${p.lng},17z`);
 
 /** 일본에 있는 장소인지 (여행 목적지 국가 또는 주소로) */
 export const isJapan = (countryCode?: string, address?: string) => countryCode === 'JP' || /일본|Japan|日本/.test(address || '');

@@ -19,6 +19,8 @@ export default defineConfig({
         background_color: '#f7f5f0',
         display: 'standalone',
         start_url: '.',
+        // 안드로이드: 홈 화면에 설치하면 구글 지도의 '공유' 목록에 이 앱이 나온다 (받는 쪽은 src/lib/shareIn.ts)
+        share_target: { action: '.', method: 'GET', params: { title: 'title', text: 'text', url: 'url' } },
         icons: [
           { src: 'pwa-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'pwa-512.png', sizes: '512x512', type: 'image/png' },
@@ -43,7 +45,7 @@ export default defineConfig({
       },
     }),
   ],
-  test: { environment: 'node', include: ['src/**/*.test.ts'] },
+  test: { environment: 'node', include: ['src/**/*.test.ts', 'server/**/*.test.mjs'] },
   server: {
     host: false,
     // 공유 서버(npm run server)를 띄워 두면 개발 중에도 함께 쓰기 모드로 동작

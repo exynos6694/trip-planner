@@ -1,13 +1,14 @@
 import { useRef, useState } from 'react';
 import { Plus, Settings, Upload, MoreHorizontal, Copy, Trash2, Download, ArrowRight, Luggage } from 'lucide-react';
-import { SyncBadge, deleteWarning } from '../components/SharedUI';
+import { SyncBadge, askDelete } from '../components/SharedUI';
 import { engineOf, mapsKeyOf, toast, useApp, useMaps } from '../store';
 import { nav } from '../hooks/useHash';
 import TripForm from '../components/TripForm';
 import AIPlanner from '../components/AIPlanner';
 import { Menu } from '../components/ui';
 import { cloneTrip } from '../lib/trip';
-import { dDay, fmtRange, clsx, today, parseDate } from '../lib/utils';
+import { dDay, fmtRange, clsx, parseDate } from '../lib/utils';
+import { useToday } from '../hooks/useOnline';
 import { exportTripsJSON, parseImportFile } from '../lib/exporters';
 import { sampleTrip } from '../lib/sample';
 import { aiConfigured } from '../lib/ai';
@@ -17,7 +18,6 @@ export default function Home() {
   const trips = useApp((s) => s.trips);
   const settings = useApp((s) => s.settings);
   const addTrip = useApp((s) => s.addTrip);
-  const deleteTrip = useApp((s) => s.deleteTrip);
   const mapsStatus = useMaps((s) => s.status);
   const [formOpen, setFormOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
@@ -44,7 +44,7 @@ export default function Home() {
   const mapsIssue = engineOf(settings) === 'google' && (!mapsKeyOf(settings) || mapsStatus === 'error');
   const hasAI = aiConfigured(settings);
 
-  const t0 = parseDate(today());
+  const t0 = parseDate(useToday());
   const todayLabel = `${t0.getFullYear()}년 ${t0.getMonth() + 1}월 ${t0.getDate()}일 ${'일월화수목금토'[t0.getDay()]}요일`;
 
   return (
@@ -139,11 +139,7 @@ export default function Home() {
                   addTrip(cloneTrip(t));
                   toast('복제했어요', 'success');
                 }}
-                onDelete={() => {
-                  if (!confirm(`'${t.title}' 여행을 삭제할까요?\n삭제하면 되돌릴 수 없어요.${deleteWarning()}`)) return;
-                  deleteTrip(t.id);
-                  toast('삭제했어요');
-                }}
+                onDelete={() => askDelete(t)}
               />
             ))}
           </div>

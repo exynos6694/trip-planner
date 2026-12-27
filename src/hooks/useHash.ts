@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { goHash } from '../lib/backstack';
 
 export const useHash = () => {
   const [hash, setHash] = useState(() => window.location.hash);
@@ -10,6 +11,4 @@ export const useHash = () => {
   return hash.replace(/^#\/?/, '');
 };
 
-export const nav = (path: string) => {
-  window.location.hash = path.startsWith('/') ? path : `/${path}`;
-};
+export const nav = (path: string) => goHash(`#${path.startsWith('/') ? path : `/${path}`}`);

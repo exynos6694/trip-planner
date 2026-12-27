@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { produce } from 'immer';
-import type { Place, Settings, Trip } from './types';
+import type { Expense, Place, Settings, Trip } from './types';
+import { takeShared } from './lib/shareIn';
 import { stampAuthors } from './lib/me';
 import { undoMerge } from './lib/merge';
 import { gCapped, setGoogleActiveCheck, useGServer } from './lib/gquota';
@@ -170,6 +171,12 @@ interface UIState {
   chatOpen: boolean;
   focus: { lat: number; lng: number; zoom?: number; n: number } | null;
   myLocation: { lat: number; lng: number } | null;
+  /** 지출 창에 띄운 지출 (id가 비어 있으면 새 지출). 경비 탭·여행 중 화면·교통패스·예약이 같은 창을 쓴다 */
+  expense: Expense | null;
+  /** 다른 앱에서 '공유'로 보낸 글 (구글 지도 링크). 여행 화면이 열리면 풀고 비운다 */
+  incoming: string | null;
+  /** 접었다 폈다 한 일차 (day.id → 접힘). 탭을 옮겨도 그대로 둔다 */
+  collapsed: Record<string, boolean>;
   /** '전체 보기' 요청 횟수 (지도 엔진이 구독) */
   fitN: number;
   set: (p: Partial<Omit<UIState, 'set' | 'focusOn' | 'requestFit'>>) => void;
@@ -187,11 +194,17 @@ export const useUI = create<UIState>()((set, get) => ({
   chatOpen: false,
   focus: null,
   myLocation: null,
+  expense: null,
+  incoming: takeShared(),
+  collapsed: {},
   fitN: 0,
   set: (p) => set(p),
   focusOn: (lat, lng, zoom) => set({ focus: { lat, lng, zoom, n: (get().focus?.n ?? 0) + 1 } }),
   requestFit: () => set({ fitN: get().fitN + 1 }),
 }));
+
+/** 지출 창을 연다 */
+export const openExpense = (expense: Expense) => useUI.getState().set({ expense });
 
 /* ---------------- 토스트 ---------------- */
 

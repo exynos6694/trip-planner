@@ -14,6 +14,7 @@ import { getMe, setMe } from './me';
 import { nav } from '../hooks/useHash';
 import { repairTrip } from './trip';
 import { moveMyChecks } from './checklist';
+import { renamePeople } from './people';
 
 type Mode = 'checking' | 'local' | 'shared';
 
@@ -451,16 +452,27 @@ export const join = async (name: string, code?: string) => {
   return S().joined;
 };
 
-/** 이름 바꾸기 (이미 참여한 뒤). 준비물 체크는 이름에 묶여 있으므로 함께 옮긴다 */
-export const rename = (name: string) => {
+/** 이름 바꾸기 (이미 참여한 뒤). 준비물 체크는 이름에 묶여 있으므로 함께 옮긴다. people이면 일행과 지출에 적힌 내 이름도 바꾼다 */
+export const rename = (name: string, people = false) => {
   const from = getMe().name;
   const to = name.trim().slice(0, 20);
   if (!to || to === from) return;
   setMe({ name: to });
   if (!from) return;
   const { trips, updateTrip } = useApp.getState();
-  for (const t of trips) updateTrip(t.id, (d) => void moveMyChecks(d, from, to), { undoable: false });
+  for (const t of trips) {
+    updateTrip(
+      t.id,
+      (d) => {
+        moveMyChecks(d, from, to);
+        if (people && namedOnlyAs(d, from, to)) renamePeople(d, { [from]: to });
+      },
+      { undoable: false },
+    );
+  }
 };
+/** 이 여행의 일행에 예전 이름만 있어서 새 이름으로 바꿀 수 있는지 */
+export const namedOnlyAs = (t: Trip, from: string, to: string) => t.travelers.includes(from) && !t.travelers.includes(to);
 
 /* ---------------- 지운 여행 되살리기 ---------------- */
 
@@ -490,6 +502,20 @@ export const restoreDeleted = async (id: string) => {
 };
 
 export const inviteLink = () => `${location.origin}${location.pathname}#/join/${encodeURIComponent(getMe().code)}`;
+
+/**
+ * 휴대폰에서 공유한 구글 지도의 줄인 링크(maps.app.goo.gl) → 긴 주소.
+ * 브라우저는 다른 사이트가 어디로 보내는지 볼 수 없어서 서버가 대신 알아본다.
+ */
+export const expandMapsLink = async (url: string) => {
+  if (S().mode !== 'shared') throw new Error('줄인 링크는 함께 쓰는 서버에서만 열 수 있어요. 링크를 인터넷 창에서 연 뒤 주소창의 긴 주소를 붙여 넣어 주세요.');
+  const r = await api(`/api/maps-link?u=${encodeURIComponent(url)}`).catch((e) => {
+    throw new Error(e instanceof Unauthorized ? '입장 코드가 바뀌었어요. 새로고침한 뒤 다시 해 주세요.' : '서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.');
+  });
+  if (r.status === 404) throw new Error('열 수 없는 링크예요. 잘리지 않았는지 확인하고 다시 복사해 주세요.');
+  if (!r.ok) throw new Error('구글 지도 링크를 열지 못했어요. 잠시 뒤 다시 해 주세요.');
+  return ((await r.json()) as { url: string }).url;
+};
 
 /** 휴대폰 캘린더 구독 주소 (서버가 일정을 .ics로 내보낸다. 일정이 바뀌면 캘린더도 따라 바뀐다) */
 export const calendarFeed = async (tripId: string) => {

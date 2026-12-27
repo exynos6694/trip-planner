@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2, TrainFront, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { CheckCircle2, Plus, Trash2, TrainFront, Wallet, X } from 'lucide-react';
 import { By } from './SharedUI';
 import type { Trip, TransitPass } from '../types';
-import { toast, useApp } from '../store';
+import { openExpense, toast, useApp } from '../store';
+import { expenseForPass, recordedAs } from '../lib/expense';
 import { getMe } from '../lib/me';
-import { stampRate } from '../lib/money';
 import { passList, passRange, passResult, type PassResult } from '../lib/pass';
+import { isChanged, patchChanged } from '../lib/patch';
 import { addDays, fmtDate, fmtMoney, uid, clsx } from '../lib/utils';
 import { Modal, NumberInput } from './ui';
 
@@ -64,8 +65,10 @@ export default function PassSection({ trip }: { trip: Trip }) {
                 <button className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50" onClick={() => setEditing(p)}>
                   <TrainFront size={18} strokeWidth={1.6} className="shrink-0 text-slate-400" />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold">
-                      {p.name || '이름 없는 패스'} <By name={p.by} className="ml-1" />
+                    <span className="flex items-center gap-1.5 text-sm font-semibold">
+                      <span className="truncate">{p.name || '이름 없는 패스'}</span>
+                      {recordedAs(trip, p.id) && <span className="badge shrink-0 bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">샀어요</span>}
+                      <By name={p.by} />
                     </span>
                     <span className="block text-xs text-slate-500">
                       {rangeLabel(trip, p)} · 패스 {fmtMoney(p.price, p.currency)} · 따로 내면 {fmtMoney(r.fares, trip.localCurrency)}
@@ -79,24 +82,20 @@ export default function PassSection({ trip }: { trip: Trip }) {
           })}
         </ul>
       )}
-      <PassDialog trip={trip} pass={editing} onClose={() => setEditing(null)} />
+      {editing && <PassDialog key={editing.id} trip={trip} pass={editing} onClose={() => setEditing(null)} />}
     </section>
   );
 }
 
-function PassDialog({ trip, pass, onClose }: { trip: Trip; pass: TransitPass | null; onClose: () => void }) {
+function PassDialog({ trip, pass, onClose }: { trip: Trip; pass: TransitPass; onClose: () => void }) {
   const updateTrip = useApp((s) => s.updateTrip);
-  const [p, setP] = useState<TransitPass | null>(pass);
-  const [fares, setFares] = useState<Fares>({});
-  useEffect(() => {
-    setP(pass);
-    setFares({ ...(trip.fares ?? {}) });
-    // 창을 열 때만 초안을 새로 만든다
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pass]);
-  if (!p) return null;
+  const [p, setP] = useState(pass);
+  // 창을 열 때의 요금표. 저장할 때 내가 고친 칸만 옮긴다
+  const [fares0] = useState<Fares>(() => ({ ...trip.fares }));
+  const [fares, setFares] = useState<Fares>(fares0);
 
   const isNew = !p.id;
+  const recorded = isNew ? undefined : recordedAs(trip, p.id);
   const n = Math.max(1, trip.travelers.length);
   const multi = trip.localCurrency !== trip.homeCurrency;
   const L = (v: number) => fmtMoney(v, trip.localCurrency);
@@ -112,50 +111,30 @@ function PassDialog({ trip, pass, onClose }: { trip: Trip; pass: TransitPass | n
     const saved: TransitPass = { ...p, id, name: p.name.trim(), startDay: a, days: Math.min(maxDays, Math.max(1, p.days)), rides: p.rides.filter((x) => x.fare > 0) };
     if (isNew && getMe().name) saved.by = getMe().name;
     updateTrip(trip.id, (t) => {
-      const list = passList(t);
+      const list = [...passList(t)];
       const i = list.findIndex((x) => x.id === id);
-      if (i >= 0) list[i] = saved;
+      if (i >= 0) patchChanged(list[i], pass, saved);
       else list.push(saved);
       t.passes = list;
-      // 이 창에서 고친 구간 요금만 옮긴다
-      const now = t.fares ?? {};
-      for (const k of new Set([...Object.keys(now), ...Object.keys(fares)])) {
+      const now = { ...t.fares };
+      for (const k of new Set([...Object.keys(fares0), ...Object.keys(fares)])) {
         const val = fares[k];
+        if (val === fares0[k]) continue;
         if (val != null && Number.isFinite(val) && val >= 0) now[k] = val;
         else delete now[k];
       }
       if (Object.keys(now).length || t.fares) t.fares = now;
     });
     onClose();
-    if (isNew)
-      toast('패스를 추가했어요', 'success', {
-        label: '지출로 기록',
-        run: () => {
-          updateTrip(trip.id, (t) => {
-            t.expenses.push(
-              stampRate(t, {
-                id: uid(),
-                title: saved.name || '교통패스',
-                amount: saved.price * n,
-                currency: saved.currency,
-                category: 'transport',
-                paidBy: t.travelers[0],
-                split: [...t.travelers],
-                date: addDays(t.startDate, saved.startDay),
-                createdAt: Date.now(),
-              }),
-            );
-          });
-          toast(`지출에 ${fmtMoney(saved.price * n, saved.currency)} 적었어요`, 'success');
-        },
-      });
+    if (isNew) toast('패스를 추가했어요', 'success', { label: '지출로 적기', run: () => openExpense(expenseForPass(trip, saved)) });
   };
 
   let lastDay = -1;
   return (
     <Modal
-      open={!!pass}
+      open
       onClose={onClose}
+      confirmClose={(isChanged(pass, p) || isChanged(fares0, fares)) && '고친 내용을 저장하지 않고 닫을까요?'}
       title={isNew ? '교통패스 추가' : '교통패스 손익'}
       footer={
         <>
@@ -310,6 +289,26 @@ function PassDialog({ trip, pass, onClose }: { trip: Trip; pass: TransitPass | n
             {r.unknown ? `요금을 모르는 ${r.unknown}구간은 빠져 있어요.` : ''}
           </p>
         </div>
+
+        {recorded ? (
+          <p className="flex items-center gap-1.5 text-xs text-slate-500">
+            <CheckCircle2 size={14} className="shrink-0 text-emerald-600" /> 지출에 {fmtMoney(recorded.amount, recorded.currency)} 적어 뒀어요{recorded.paidBy ? ` (${recorded.paidBy} 결제)` : ''}
+          </p>
+        ) : (
+          !isNew &&
+          p.price > 0 && (
+            <button
+              className="btn-outline w-full"
+              onClick={() => {
+                save();
+                openExpense(expenseForPass(trip, p));
+              }}
+            >
+              <Wallet size={15} /> 샀어요, 지출로 적기 ({n > 1 ? `${n}명 ` : ''}
+              {fmtMoney(p.price * n, p.currency)})
+            </button>
+          )
+        )}
       </div>
     </Modal>
   );

@@ -1,5 +1,5 @@
 /** 일정 화면의 한 줄: 장소 행, 이동 구간 행, 장소 편집 */
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import {
@@ -20,9 +20,10 @@ import {
 } from 'lucide-react';
 import { By } from './SharedUI';
 import type { Place, Trip, TravelMode } from '../types';
-import { toast, useUI } from '../store';
+import { toast, useApp, useUI } from '../store';
 import { type Stop } from '../lib/schedule';
 import { movePlace, removePlace, updatePlace } from '../lib/actions';
+import { findPlace } from '../lib/trip';
 import {
   addDays,
   CATEGORY_META,
@@ -38,11 +39,16 @@ import {
   MODE_META,
   clsx,
 } from '../lib/utils';
-import { Menu, NumberInput, CategoryIcon, ModeIcon } from './ui';
+import { mergeText } from '../lib/text';
+import { CommitInput, CommitTextarea, Menu, NumberInput, CategoryIcon, ModeIcon } from './ui';
 import { todayHours } from './PlaceCard';
 import TabelogButton from './TabelogButton';
 import NaverBlogButton from './NaverBlogButton';
-export function SortablePlace(props: {
+
+type DragProps = Pick<ReturnType<typeof useSortable>, 'attributes' | 'listeners'>;
+
+// 줄이 수십 개라 memo로 감싼다. 끌어 옮기거나 날씨가 도착할 때 바뀌지 않은 줄까지 다시 그리면 휴대폰에서 버벅인다
+export const SortablePlace = memo(function SortablePlace(props: {
   trip: Trip;
   place: Place;
   dayIndex: number;
@@ -59,12 +65,12 @@ export function SortablePlace(props: {
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.35 : 1 }}
     >
-      <PlaceRow {...props} dragHandle={{ ...attributes, ...listeners }} />
+      <PlaceRow {...props} attributes={attributes} listeners={listeners} />
     </div>
   );
-}
+});
 
-export function PlaceRow({
+const PlaceRow = memo(function PlaceRow({
   trip,
   place,
   dayIndex,
@@ -74,7 +80,8 @@ export function PlaceRow({
   isLast,
   nextPlace,
   onShowOnMap,
-  dragHandle,
+  attributes,
+  listeners,
 }: {
   trip: Trip;
   place: Place;
@@ -85,8 +92,7 @@ export function PlaceRow({
   isLast?: boolean;
   nextPlace?: Place;
   onShowOnMap: (p: Place) => void;
-  dragHandle: Record<string, unknown>;
-}) {
+} & DragProps) {
   const selected = useUI((s) => s.selectedPlaceId === place.id);
   const [open, setOpen] = useState(false);
   const cat = CATEGORY_META[place.category];
@@ -101,7 +107,8 @@ export function PlaceRow({
         )}
       >
         <button
-          {...dragHandle}
+          {...attributes}
+          {...listeners}
           className="touch-none cursor-grab p-1 text-slate-300 hover:text-slate-500 active:cursor-grabbing dark:text-slate-700"
           aria-label="끌어서 순서 바꾸기"
         >
@@ -166,7 +173,7 @@ export function PlaceRow({
       {stop?.leg && !isLast && nextPlace && <LegRow trip={trip} from={place} to={nextPlace} stop={stop} />}
     </div>
   );
-}
+});
 
 function LegRow({ trip, from, to, stop }: { trip: Trip; from: Place; to: Place; stop: Stop }) {
   const leg = stop.leg!;
@@ -201,6 +208,12 @@ function LegRow({ trip, from, to, stop }: { trip: Trip; from: Place; to: Place; 
     </div>
   );
 }
+
+/** 저장하는 순간의 메모 (쓰는 사이 친구가 고쳤을 수 있다) */
+const memoNow = (tripId: string, placeId: string) => {
+  const t = useApp.getState().trips.find((x) => x.id === tripId);
+  return (t && findPlace(t, placeId)?.place.memo) ?? '';
+};
 
 const DURATIONS = [15, 30, 45, 60, 90, 120, 150, 180, 240, 300, 360, 480, 600];
 
@@ -278,12 +291,17 @@ function PlaceEditor({
         </div>
         <div>
           <label className="label">이름</label>
-          <input className="input py-1.5 text-sm" defaultValue={place.name} onBlur={(e) => e.target.value.trim() && upd({ name: e.target.value.trim() })} />
+          <CommitInput className="py-1.5 text-sm" value={place.name} onCommit={(v) => v.trim() && upd({ name: v.trim() })} />
         </div>
       </div>
       <div>
         <label className="label">메모</label>
-        <textarea className="input min-h-14 py-1.5 text-sm" placeholder="예약 번호, 꼭 먹을 메뉴, 팁…" defaultValue={place.memo} onBlur={(e) => upd({ memo: e.target.value.trim() || undefined })} />
+        <CommitTextarea
+          className="min-h-14 py-1.5 text-sm"
+          placeholder="예약 번호, 꼭 먹을 메뉴, 팁…"
+          value={place.memo}
+          onCommit={(next, base) => upd({ memo: mergeText(base, next, memoNow(trip.id, place.id)).trim() || undefined })}
+        />
       </div>
       {place.hours?.length ? (
         <div className="text-xs text-slate-500">

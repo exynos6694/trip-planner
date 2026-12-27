@@ -5,10 +5,10 @@ import type { AIProvider, Settings, TravelMode } from '../types';
 import { DEFAULT_MODELS, engineOf, mapsKeyOf, toast, useApp, useMaps, usingServerMaps } from '../store';
 import { nav } from '../hooks/useHash';
 import { CUSTOM_PRESETS, listModels, PROVIDER_META, runAI, usingServerAI } from '../lib/ai';
-import { inviteLink, rename, useSync } from '../lib/sync';
+import { inviteLink, namedOnlyAs, rename, useSync } from '../lib/sync';
 import { getMe } from '../lib/me';
 import { settingsLink } from '../lib/exporters';
-import { CURRENCIES, MODE_META, copyText, clsx } from '../lib/utils';
+import { CURRENCIES, MODE_META, copyText, josa, clsx } from '../lib/utils';
 import { Spinner, Modal } from '../components/ui';
 import { GoogleUsage, SecretInput, Section } from '../components/SettingsParts';
 import DataSection from '../components/DataSection';
@@ -114,9 +114,13 @@ export default function SettingsPage() {
                   className="btn-outline shrink-0"
                   disabled={!myName.trim() || myName.trim() === getMe().name}
                   onClick={() => {
-                    rename(myName);
+                    const from = getMe().name;
+                    const to = myName.trim();
+                    const n = useApp.getState().trips.filter((t) => namedOnlyAs(t, from, to)).length;
+                    const people = n > 0 && confirm(`여행 ${n}개의 일행과 지출에 적힌 '${from}'도 '${to}'${josa(to, '으로/로')} 바꿀까요?`);
+                    rename(to, people);
                     setMyName(getMe().name);
-                    toast('이름을 바꿨어요. 준비물 체크도 새 이름으로 옮겼어요.', 'success');
+                    toast(people ? '이름을 바꿨어요. 일행, 지출, 준비물 체크도 새 이름으로 옮겼어요.' : '이름을 바꿨어요. 준비물 체크도 새 이름으로 옮겼어요.', 'success');
                   }}
                 >
                   저장

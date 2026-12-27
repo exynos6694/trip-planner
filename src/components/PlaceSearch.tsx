@@ -1,13 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MapPin, Search, X, CornerDownLeft } from 'lucide-react';
+import { ClipboardPaste, CornerDownLeft, Link2, MapPin, Search, X } from 'lucide-react';
 import { useApp, useMaps, useUI, toast } from '../store';
 import { searchPlaces, suggestPlaces, type Suggestion } from '../lib/places';
 import { hasHangul } from '../lib/osm';
+import { findMapsLinks } from '../lib/gmapsLink';
+import { showLinks } from '../lib/placeLink';
 import { aiConfigured } from '../lib/ai';
 import { debounce, clsx } from '../lib/utils';
 import type { LatLng } from '../lib/geo';
 import { Spinner } from './ui';
 
+const panel =
+  'absolute z-40 mt-1.5 max-h-80 w-full overflow-y-auto rounded-2xl border border-slate-200 bg-white py-1 shadow-xl dark:border-slate-700 dark:bg-slate-900';
+const row = 'flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800';
+
+/** 장소 검색창. 구글 지도 링크를 붙여 넣으면 검색 대신 그 장소를 바로 연다 */
 export default function PlaceSearch({
   bias,
   nearName,
@@ -33,21 +40,27 @@ export default function PlaceSearch({
   const boxRef = useRef<HTMLDivElement>(null);
   const biasRef = useRef(bias);
   biasRef.current = bias;
+  /** 링크를 여는 중이거나 못 열었을 때 입력칸 아래에 보여줄 말 */
+  const [note, setNote] = useState<{ busy?: boolean; text: string } | null>(null);
+  const linkJob = useRef(0);
 
+  // 늦게 온 예전 검색어의 후보가 새 후보를 덮지 않게, 지금 입력칸과 같은 글의 결과만 쓴다
+  const now = useRef(q);
+  now.current = q.trim();
   const run = useMemo(
     () =>
-      debounce(async (text: string) => {
-        if (!text.trim()) return setItems([]);
-        setLoading(true);
-        try {
-          setItems(await suggestPlaces(text, biasRef.current));
-          setActive(-1);
-        } catch (e) {
-          console.warn(e);
-          setItems([]);
-        } finally {
-          setLoading(false);
+      debounce(async (v: string) => {
+        const text = v.trim();
+        if (text !== now.current) return;
+        let list: Suggestion[] = [];
+        if (text) {
+          setLoading(true);
+          list = await suggestPlaces(text, biasRef.current).catch((e) => (console.warn(e), []));
+          if (text !== now.current) return;
         }
+        setItems(list);
+        setActive(-1);
+        setLoading(false);
       }, 220),
     [],
   );
@@ -104,10 +117,57 @@ export default function PlaceSearch({
     }
   };
 
+  const openLinks = async (text: string) => {
+    const mine = ++linkJob.current;
+    const stale = () => mine !== linkJob.current;
+    const n = findMapsLinks(text).length;
+    setItems([]);
+    setOpen(true);
+    setLoading(true);
+    setNote({ busy: true, text: n > 1 ? `구글 지도 링크 ${n}개를 여는 중…` : '구글 지도 링크를 여는 중…' });
+    try {
+      await showLinks(text, biasRef.current, nearName, stale);
+      if (stale()) return;
+      setNote(null);
+      setQ('');
+      setOpen(false);
+      onPicked?.();
+    } catch (e) {
+      if (!stale()) setNote({ text: (e as Error).message });
+    } finally {
+      if (!stale()) setLoading(false);
+    }
+  };
+
+  const change = (v: string) => {
+    const pasted = v.length - q.length > 10;
+    if (note?.busy) setLoading(false);
+    linkJob.current++; // 열고 있던 링크는 그만둔다
+    setNote(null);
+    setQ(v);
+    setOpen(true);
+    if (!findMapsLinks(v, 1).length) return run(v);
+    setItems([]);
+    // 휴대폰 키보드의 붙여넣기는 paste 이벤트 없이 글자가 한꺼번에 들어오기도 한다
+    if (pasted) void openLinks(v);
+  };
+
+  const paste = async () => {
+    const text = await navigator.clipboard?.readText().catch(() => null);
+    if (text == null) return setNote({ text: '위 입력칸을 길게 눌러 붙여 넣어 주세요.' });
+    if (findMapsLinks(text, 1).length) {
+      setQ(text.replace(/\s+/g, ' ').trim());
+      return openLinks(text);
+    }
+    setNote({ text: text.trim() ? '복사한 내용에 구글 지도 링크가 없어요. 구글 지도에서 장소를 열고 공유 → 링크 복사를 눌러 주세요.' : '복사해 둔 내용이 없어요.' });
+  };
+
   // 구글 지도를 쓰기로 했는데 아직 불러오는 중일 때만 잠깐 막는다
   const disabled = status === 'loading';
   const korean = !google && hasHangul(q);
-  const ph = placeholder ?? (google ? '장소 검색해서 추가 (예: 이치란 라멘)' : '장소 검색 (예: 오사카성, 一蘭, Ichiran)');
+  const isLink = findMapsLinks(q, 1).length > 0;
+  const otherLink = !isLink && /https?:\/\//i.test(q);
+  const ph = placeholder ?? '장소 이름이나 구글 지도 링크';
 
   return (
     <div className={clsx('relative', className)} ref={boxRef}>
@@ -118,10 +178,14 @@ export default function PlaceSearch({
           placeholder={disabled ? '지도 불러오는 중…' : ph}
           disabled={disabled}
           value={q}
-          onChange={(e) => {
-            setQ(e.target.value);
-            setOpen(true);
-            run(e.target.value);
+          onChange={(e) => change(e.target.value)}
+          onPaste={(e) => {
+            // 입력칸은 줄바꿈을 지워 이름과 링크가 붙어 버리므로 원래 글을 직접 읽는다
+            const text = e.clipboardData.getData('text');
+            if (!findMapsLinks(text, 1).length) return;
+            e.preventDefault();
+            setQ(text.replace(/\s+/g, ' ').trim());
+            void openLinks(text);
           }}
           onFocus={() => setOpen(true)}
           onKeyDown={(e) => {
@@ -134,8 +198,9 @@ export default function PlaceSearch({
               setActive((a) => Math.max(-1, a - 1));
             } else if (e.key === 'Enter') {
               e.preventDefault();
-              if (active >= 0 && items[active]) pick(items[active]);
-              else searchAll();
+              if (isLink) void openLinks(q);
+              else if (active >= 0 && items[active]) pick(items[active]);
+              else if (!otherLink) searchAll();
             } else if (e.key === 'Escape') setOpen(false);
           }}
         />
@@ -144,15 +209,41 @@ export default function PlaceSearch({
             <Spinner className="mr-1.5 text-slate-400" />
           ) : (
             q && (
-              <button className="icon-btn h-7 w-7" onClick={() => (setQ(''), setItems([]))} aria-label="지우기">
+              <button className="icon-btn h-7 w-7" onClick={() => (change(''), setItems([]))} aria-label="지우기">
                 <X size={15} />
               </button>
             )
           )}
         </div>
       </div>
-      {open && q.trim() && !disabled && (
-        <div className="absolute z-40 mt-1.5 max-h-80 w-full overflow-y-auto rounded-2xl border border-slate-200 bg-white py-1 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+      {open && !disabled && (!q.trim() || isLink || otherLink || note) && (
+        <div className={clsx(panel, 'text-sm')} role="status">
+          {note ? (
+            <p className="flex items-start gap-2.5 px-3.5 py-2.5 leading-snug">
+              {note.busy ? <Spinner size={16} className="mt-0.5 shrink-0 text-slate-400" /> : <Link2 size={16} className="mt-0.5 shrink-0 text-slate-400" />}
+              {note.text}
+            </p>
+          ) : otherLink ? (
+            <p className="flex items-start gap-2.5 px-3.5 py-2.5 leading-snug">
+              <Link2 size={16} className="mt-0.5 shrink-0 text-slate-400" /> 구글 지도 링크만 읽을 수 있어요. 다른 사이트의 장소는 이름으로 검색해 주세요.
+            </p>
+          ) : isLink ? (
+            <button className={row} onClick={() => openLinks(q)}>
+              <Link2 size={16} className="shrink-0 text-slate-400" /> <b className="font-semibold">이 링크의 장소 가져오기</b>
+            </button>
+          ) : (
+            <button className={row} onClick={paste}>
+              <ClipboardPaste size={16} className="shrink-0 text-slate-400" />
+              <span className="min-w-0">
+                <b className="block font-semibold">복사한 구글 지도 링크 붙여넣기</b>
+                <span className="block text-xs text-slate-500">구글 지도에서 장소를 열고 공유 → 링크 복사</span>
+              </span>
+            </button>
+          )}
+        </div>
+      )}
+      {open && q.trim() && !disabled && !isLink && !otherLink && !note && (
+        <div className={panel}>
           {items.map((s, i) => (
             <button
               key={s.key}

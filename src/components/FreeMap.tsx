@@ -49,7 +49,13 @@ const paperTone = (map: MLMap) => {
 };
 
 const FONT = "'Wanted Sans Variable', 'Pretendard', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Hiragino Sans', 'Malgun Gothic', sans-serif";
-const PAD = { top: 150, bottom: 70, left: 50, right: 70 };
+/** 화면을 맞출 때의 여백: 위는 검색창·날짜 단추, 오른쪽은 지도 단추에 핀이 가리지 않을 만큼 */
+const padFor = (el: HTMLElement) => ({
+  top: el.clientHeight < 420 ? 95 : 145,
+  bottom: el.clientHeight < 420 ? 35 : 60,
+  left: el.clientWidth < 420 ? 30 : 50,
+  right: 72,
+});
 
 /** 지명·장소 이름을 한국어 우선으로 (없으면 현지 이름) */
 const koreanLabels = (map: MLMap) => {
@@ -131,12 +137,6 @@ export default function FreeMap({ trip, className, notice }: { trip: Trip; class
   const [failed, setFailed] = useState(false);
   const markerClickAt = useRef(0);
   const customAt = useRef(0);
-
-  const padFor = (el: HTMLElement) => {
-    // 화면이 아주 작으면 여백을 줄인다
-    const k = el.clientWidth < 420 || el.clientHeight < 420 ? 0.5 : 1;
-    return { top: PAD.top * k + 20, bottom: PAD.bottom * k, left: PAD.left * k, right: PAD.right * k };
-  };
 
   const fit = (map: MLMap, pts: { lat: number; lng: number }[]) => {
     if (!pts.length) return;

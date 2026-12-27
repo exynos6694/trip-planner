@@ -1,6 +1,6 @@
 import type { Place, PlaceCategory, TravelMode, Trip } from '../types';
 import { computeDay } from './schedule';
-import { CATEGORY_META, fmtDate, fmtMin, fmtMoney, addDays, diffDays } from './utils';
+import { CATEGORY_META, fmtDate, fmtMin, fmtMoney, addDays, diffDays, today } from './utils';
 import { defaultDurationFor, textSearch } from './google';
 import { googleOn } from './places';
 import { gAllow } from './gquota';
@@ -119,7 +119,7 @@ export const tripContext = (t: Trip) => {
   return lines.join('\n');
 };
 
-export const chatSystem = (t: Trip) => `당신은 사용자의 여행을 돕는 친절하고 유능한 한국어 여행 비서입니다. 오늘 날짜는 ${new Date().toISOString().slice(0, 10)}입니다.
+export const chatSystem = (t: Trip) => `당신은 사용자의 여행을 돕는 친절하고 유능한 한국어 여행 비서입니다. 오늘 날짜는 ${today()}입니다.
 아래는 사용자가 지금 계획 중인 여행 정보입니다.
 
 <trip>

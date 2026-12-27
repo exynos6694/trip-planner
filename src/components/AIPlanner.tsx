@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { PenLine } from 'lucide-react';
 import { Modal, Spinner } from './ui';
 import DestinationInput, { type PickedDestination } from './DestinationInput';
-import { toast, useApp } from '../store';
+import { toast, useApp, useUI } from '../store';
 import { aiConfigured, extractJSON, runAI } from '../lib/ai';
 import { plannerPrompt, resolveMany, type AIItinerary } from '../lib/prompts';
 import { absorbMoves } from '../lib/moves';
+import { firstTravelers } from '../lib/people';
 import { createTrip, newDay } from '../lib/trip';
 import { addDays, currencyForCountry, diffDays, today, uid } from '../lib/utils';
 import type { Trip } from '../types';
@@ -50,7 +51,9 @@ export default function AIPlanner({ open, onClose, trip }: { open: boolean; onCl
       setHotel(hotelPlace?.name ?? '');
       setApplyMode(trip.days.some((d) => d.places.length) ? 'empty' : 'replace');
     }
-  }, [open, trip]);
+    // 열 때 한 번만 채운다. 일정을 짜는 사이 친구가 여행을 고쳐도 처음으로 돌아가지 않게
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, trip?.id]);
 
   const close = () => {
     abortRef.current?.abort();
@@ -138,6 +141,7 @@ export default function AIPlanner({ open, onClose, trip }: { open: boolean; onCl
 
       if (trip) {
         updateTrip(trip.id, fill);
+        useUI.getState().requestFit();
         toast(`일정을 채웠어요${failed.length ? ` (못 찾은 장소 ${failed.length}곳)` : ''}`, 'success');
       } else {
         const t = createTrip({
@@ -153,7 +157,7 @@ export default function AIPlanner({ open, onClose, trip }: { open: boolean; onCl
           },
           startDate: start,
           endDate: end,
-          travelers: Array.from({ length: people }, (_, i) => (i === 0 ? '나' : `동행${i}`)),
+          travelers: firstTravelers(people),
           localCurrency: currency,
           homeCurrency: settings.homeCurrency,
           defaultMode: settings.defaultMode,
@@ -186,9 +190,8 @@ export default function AIPlanner({ open, onClose, trip }: { open: boolean; onCl
     <Modal
       open={open}
       onClose={close}
-      title={
-        <span>{trip ? 'AI로 일정 채우기' : 'AI로 일정 짜기'}</span>
-      }
+      confirmClose={phase !== 'form' && 'AI가 일정을 짜는 중이에요. 그만둘까요?'}
+      title={trip ? 'AI로 일정 채우기' : 'AI로 일정 짜기'}
       footer={
         phase === 'form' ? (
           <>

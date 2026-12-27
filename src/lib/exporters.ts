@@ -2,7 +2,7 @@ import LZString from 'lz-string';
 import type { Settings, Trip } from '../types';
 import { computeDay } from './schedule';
 import { buildICS } from './ics';
-import { addDays, download } from './utils';
+import { addDays, download, today } from './utils';
 import { normalizeTrip } from './trip';
 
 /* ---------- 공유 링크 ---------- */
@@ -57,7 +57,7 @@ export const decodeSettings = (data: string): Partial<Settings> | null => {
 
 export const exportTripsJSON = (trips: Trip[], filename = 'trips') => {
   download(
-    `${filename}-${new Date().toISOString().slice(0, 10)}.json`,
+    `${filename}-${today()}.json`,
     JSON.stringify({ app: 'trip-planner', version: 1, trips }, null, 2),
   );
 };

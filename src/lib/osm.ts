@@ -412,7 +412,10 @@ export const wikiInfo = (qid: string) => {
           }
         }
         return { photoUrl, summary };
-      })().catch(() => ({})),
+      })().catch(() => {
+        wikiCache.delete(qid);
+        return {};
+      }),
     );
   }
   return wikiCache.get(qid)!;
@@ -431,22 +434,39 @@ export const cityPhoto = async (name: string): Promise<string | undefined> => {
   }
 };
 
-const enriched = new Set<string>();
-/** 이미 상세를 불러온 장소인지 (같은 장소를 여러 번 조회하지 않게) */
-export const isEnriched = (osmId?: string) => !osmId || enriched.has(osmId);
+const detailJobs = new Map<string, Promise<(Partial<Place> & { wikidata?: string }) | undefined>>();
+/** 장소 하나의 상세. 같은 장소는 한 번만 물어보고, 실패했으면 다음에 다시 물어본다 */
+const detailOf = (osmId: string) => {
+  let job = detailJobs.get(osmId);
+  if (!job) {
+    job = lookupDetails([osmId]).then((m) => m.get(osmId));
+    job.catch(() => detailJobs.delete(osmId));
+    detailJobs.set(osmId, job);
+  }
+  return job;
+};
 
 /** 장소에 상세 정보(영업시간·한국어 이름)와 사진·설명을 채운다. 실패해도 원래 장소를 돌려준다 */
 export const enrichPlace = async (p: Place, opts: { wiki?: boolean } = {}): Promise<Place> => {
   if (!p.osmId) return p;
-  enriched.add(p.osmId);
-  let out = p;
-  let qid: string | undefined = (p as Place & { _wikidata?: string })._wikidata;
+  const { _wikidata, ...plain } = p as Place & { _wikidata?: string };
+  let out: Place = plain;
+  let qid = _wikidata;
   try {
-    const d = (await lookupDetails([p.osmId])).get(p.osmId);
+    const d = await detailOf(p.osmId);
     if (d) {
-      const { wikidata, ...rest } = d;
+      const { wikidata, name, address, summary, ...rest } = d;
       qid = wikidata || qid;
-      out = { ...out, ...rest, summary: rest.summary || out.summary };
+      // 한국어 이름을 외국어 이름으로 바꾸지 않는다. 구글 링크로 넣은 장소는 구글에서 보던 이름(지점명까지 있음)과 주소를 지킨다
+      const better = !!name && (p.placeId ? hasHangul(name) && !hasHangul(p.name) : hasHangul(name) || !hasHangul(p.name));
+      const local = !better && name !== p.name ? name : undefined;
+      out = {
+        ...out,
+        ...rest,
+        name: better ? name : p.name,
+        address: (p.placeId && p.address) || address || p.address,
+        summary: [local, summary].filter(Boolean).join(' · ') || out.summary,
+      };
     }
   } catch {
     /* 상세 실패는 무시 */
@@ -455,7 +475,6 @@ export const enrichPlace = async (p: Place, opts: { wiki?: boolean } = {}): Prom
     const w = await wikiInfo(qid);
     out = { ...out, photoUrl: out.photoUrl || w.photoUrl, summary: w.summary || out.summary };
   }
-  delete (out as Place & { _wikidata?: string })._wikidata;
   return out;
 };
 

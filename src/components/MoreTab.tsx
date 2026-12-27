@@ -1,10 +1,13 @@
-import { useEffect, useState } from 'react';
-import { Plus, Copy, MapPin, Trash2, Pencil, Plane } from 'lucide-react';
+import { useState } from 'react';
+import { Plus, Copy, MapPin, Trash2, Pencil, Plane, Wallet, CheckCircle2 } from 'lucide-react';
 import { By } from './SharedUI';
 import type { Reservation, ReservationKind, Trip } from '../types';
-import { toast, useApp } from '../store';
+import { openExpense, toast, useApp } from '../store';
+import { expenseForReservation, recordedAs } from '../lib/expense';
+import { isChanged, patchChanged } from '../lib/patch';
+import { mergeText } from '../lib/text';
 import { RESERVATION_META, copyText, fmtMoney, uid, clsx } from '../lib/utils';
-import { Modal, NumberInput, Empty, ReservationIcon } from './ui';
+import { CommitTextarea, Modal, NumberInput, Empty, ReservationIcon } from './ui';
 
 const fmtDT = (s?: string) => {
   if (!s) return '';
@@ -23,8 +26,6 @@ const flightNo = (r: Reservation) => {
 export default function MoreTab({ trip }: { trip: Trip }) {
   const updateTrip = useApp((s) => s.updateTrip);
   const [editing, setEditing] = useState<Reservation | null>(null);
-  const [notes, setNotes] = useState(trip.notes);
-  useEffect(() => setNotes(trip.notes), [trip.id, trip.notes]);
 
   const sorted = [...trip.reservations].sort((a, b) => (a.start || '9').localeCompare(b.start || '9'));
 
@@ -107,41 +108,43 @@ export default function MoreTab({ trip }: { trip: Trip }) {
 
       <section className="card p-4">
         <p className="display mb-2 text-[17px]">여행 메모</p>
-        <textarea
-          className="input min-h-48 text-sm leading-relaxed"
+        <CommitTextarea
+          className="min-h-48 text-sm leading-relaxed"
           placeholder="환전 계획, 현지 연락처, 꼭 먹을 음식, 맛집 리스트…"
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-          onBlur={() => notes !== trip.notes && updateTrip(trip.id, (t) => void (t.notes = notes))}
+          value={trip.notes}
+          onCommit={(next, base) => updateTrip(trip.id, (t) => void (t.notes = mergeText(base, next, t.notes)))}
         />
-        <p className="mt-1 text-right text-[11px] text-slate-400">입력창을 벗어나면 자동 저장돼요</p>
+        <p className="mt-1 text-right text-[11px] text-slate-400">입력창을 벗어나면 저장돼요. 친구가 같이 써도 둘 다 남아요</p>
       </section>
 
-      <ReservationDialog trip={trip} value={editing} onClose={() => setEditing(null)} />
+      {editing && <ReservationDialog key={editing.id} trip={trip} value={editing} onClose={() => setEditing(null)} />}
     </div>
   );
 }
 
-function ReservationDialog({ trip, value, onClose }: { trip: Trip; value: Reservation | null; onClose: () => void }) {
+function ReservationDialog({ trip, value, onClose }: { trip: Trip; value: Reservation; onClose: () => void }) {
   const updateTrip = useApp((s) => s.updateTrip);
-  const [r, setR] = useState<Reservation | null>(value);
-  useEffect(() => setR(value), [value]);
-  if (!r) return null;
+  const [r, setR] = useState(value);
   const isNew = !r.id;
+  const recorded = isNew ? undefined : recordedAs(trip, r.id);
   const save = () => {
+    if (!r.title.trim() && !r.code && !r.memo) {
+      toast('예약 이름을 적어 주세요', 'error');
+      return false;
+    }
     updateTrip(trip.id, (t) => {
-      if (isNew) t.reservations.push({ ...r, id: uid() });
-      else {
-        const i = t.reservations.findIndex((x) => x.id === r.id);
-        if (i >= 0) t.reservations[i] = r;
-      }
+      const cur = isNew ? undefined : t.reservations.find((x) => x.id === r.id);
+      if (cur) patchChanged(cur, value, r);
+      else t.reservations.push(isNew ? { ...r, id: uid() } : r);
     });
     onClose();
+    return true;
   };
   return (
     <Modal
-      open={!!value}
+      open
       onClose={onClose}
+      confirmClose={isChanged(value, r) && '적던 예약을 저장하지 않고 닫을까요?'}
       title={isNew ? '예약 추가' : '예약 수정'}
       footer={
         <>
@@ -151,6 +154,7 @@ function ReservationDialog({ trip, value, onClose }: { trip: Trip; value: Reserv
               onClick={() => {
                 updateTrip(trip.id, (t) => void (t.reservations = t.reservations.filter((x) => x.id !== r.id)));
                 onClose();
+                toast('예약을 지웠어요', 'info', { label: '실행취소', run: () => useApp.getState().undo(trip.id) });
               }}
             >
               <Trash2 size={15} /> 삭제
@@ -195,6 +199,23 @@ function ReservationDialog({ trip, value, onClose }: { trip: Trip; value: Reserv
           </select>
         </div>
         <textarea className="input min-h-16 text-sm" placeholder="메모 (좌석, 포함 사항 등)" value={r.memo ?? ''} onChange={(e) => setR({ ...r, memo: e.target.value || undefined })} />
+        {recorded ? (
+          <p className="flex items-center gap-1.5 text-xs text-slate-500">
+            <CheckCircle2 size={14} className="shrink-0 text-emerald-600" /> 경비에 {fmtMoney(recorded.amount, recorded.currency)} 적어 뒀어요{recorded.paidBy ? ` (${recorded.paidBy} 결제)` : ''}
+          </p>
+        ) : (
+          !isNew &&
+          !!r.cost && (
+            <button
+              className="btn-outline w-full"
+              onClick={() => {
+                if (save()) openExpense(expenseForReservation(trip, r));
+              }}
+            >
+              <Wallet size={15} /> 이 금액을 경비에도 적기 ({fmtMoney(r.cost, r.currency || trip.localCurrency)})
+            </button>
+          )
+        )}
       </div>
     </Modal>
   );

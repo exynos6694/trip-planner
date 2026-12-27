@@ -6,6 +6,7 @@
  * - 함께 쓰는 구글 지도 키를 입장한 사람에게 나눠 주고, 매달 무료 사용량을 넘지 않게 건수를 센다.
  * - 빌드된 웹앱(dist/)을 압축해서 서빙한다.
  * - 지운 여행은 30일 동안 보관하고, 입장한 사람이 다시 살릴 수 있다.
+ * - 휴대폰에서 공유한 구글 지도의 줄인 링크가 어디로 가는지 알려 준다 (구글 API를 쓰지 않아 요금 없음).
  *
  * 환경 변수 (.env 파일도 읽음): PORT, HOST, ACCESS_CODE, BAZE_API_KEY, BAZE_BASE, AI_MODEL, DATA_DIR, DIST_DIR,
  *   GOOGLE_MAPS_KEY, GOOGLE_CAPS (예: "text=500,details=500")
@@ -47,22 +48,73 @@ const STATE_FILE = path.join(DATA_DIR, 'state.json');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 fs.mkdirSync(BACKUP_DIR, { recursive: true });
 
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const BACKUP_RE = /^state-(\d{4}-\d{2}-\d{2})\.json$/;
+const readState = (file) => {
+  const s = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!isObj(s) || !isObj(s.trips)) throw new Error('일정 파일의 모양이 이상함');
+  return { ...s, deleted: isObj(s.deleted) ? s.deleted : {} };
+};
+const writeSync = (s) => {
+  const tmp = `${STATE_FILE}.sync.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(s));
+  fs.renameSync(tmp, STATE_FILE);
+};
+
+/**
+ * 저장된 일정을 읽는다. 파일이 깨졌을 때 빈 일정으로 시작하면 접속한 기기들이 '모두 지워졌다'고 여겨 각자의 사본까지 지운다.
+ * 그래서 깨진 파일은 따로 남기고 가장 최근 백업으로 시작하며, 백업도 없으면 시작하지 않는다.
+ */
+const loadState = () => {
+  if (!fs.existsSync(STATE_FILE)) return { trips: {}, deleted: {} };
+  try {
+    return readState(STATE_FILE);
+  } catch (e) {
+    const kept = `${STATE_FILE}.broken-${Math.floor(fs.statSync(STATE_FILE).mtimeMs)}`;
+    if (!fs.existsSync(kept)) fs.copyFileSync(STATE_FILE, kept);
+    console.error(`state.json을 읽지 못했습니다: ${e.message}. 깨진 파일은 ${kept} 에 남겨 둡니다.`);
+  }
+  for (const f of fs.readdirSync(BACKUP_DIR).filter((x) => BACKUP_RE.test(x)).sort().reverse()) {
+    try {
+      const s = readState(path.join(BACKUP_DIR, f));
+      // 백업보다 새 내용을 본 기기도 이 내용을 새로 받게 버전을 크게 올린다
+      for (const t of Object.values(s.trips)) t.version = (t.version || 0) + 1000;
+      writeSync(s); // 깨진 파일이 오늘 백업으로 복사되지 않게 바로 바꿔 둔다
+      console.error(`백업 ${f} 의 일정으로 시작합니다.`);
+      return s;
+    } catch {
+      /* 이 백업도 못 읽으면 그 전날 것 */
+    }
+  }
+  console.error('읽을 수 있는 백업이 없어 서버를 시작하지 않습니다. 일정을 잃지 않게 data 폴더를 먼저 확인하세요.');
+  process.exit(1);
+};
+
 /** trips: id → { trip, version, by, at } / deleted: 지운 여행 (30일 보관, 복구용) */
-let state = { trips: {}, deleted: {} };
-try {
-  state = { trips: {}, deleted: {}, ...JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) };
-} catch {
-  /* 처음 실행 */
-}
+const state = loadState();
 
 let saveTimer = null;
-const save = () => {
+let dirty = false; // 아직 파일에 적지 않은 변경이 있는지
+let writing = null; // 지금 저장 중이면 그 작업 (같은 임시 파일에 동시에 쓰지 않게 하나씩)
+const save = (wait = 300) => {
+  dirty = true;
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => flush().catch((e) => console.error('save failed', e)), 300);
+  saveTimer = setTimeout(flush, wait);
 };
 const flush = async () => {
   clearTimeout(saveTimer);
   saveTimer = null;
+  while (writing) await writing;
+  if (!dirty) return;
+  writing = write()
+    .catch((e) => {
+      console.error('save failed', e);
+      save(30e3); // 디스크가 찼을 때 등: 잠시 뒤 다시
+    })
+    .finally(() => (writing = null));
+  await writing;
+};
+const write = async () => {
   const day = new Date().toISOString().slice(0, 10);
   const backup = path.join(BACKUP_DIR, `state-${day}.json`);
   // 하루에 한 번, 그날 첫 변경 직전 상태를 백업
@@ -70,18 +122,24 @@ const flush = async () => {
   const cutoff = Date.now() - 30 * 86400e3;
   for (const [id, d] of Object.entries(state.deleted)) if (d.deletedAt < cutoff) delete state.deleted[id];
   const tmp = `${STATE_FILE}.tmp`;
-  await fsp.writeFile(tmp, JSON.stringify(state));
-  await fsp.rename(tmp, STATE_FILE);
+  dirty = false; // 여기부터 생긴 변경은 다음 저장에 담긴다
+  try {
+    await fsp.writeFile(tmp, JSON.stringify(state));
+    await fsp.rename(tmp, STATE_FILE);
+  } catch (e) {
+    dirty = true;
+    throw e;
+  }
   for (const f of await fsp.readdir(BACKUP_DIR)) {
-    const m = f.match(/^state-(\d{4}-\d{2}-\d{2})\.json$/);
+    const m = f.match(BACKUP_RE);
     if (m && Date.parse(m[1]) < cutoff) await fsp.unlink(path.join(BACKUP_DIR, f)).catch(() => {});
   }
 };
+/** 서버를 끌 때: 저장을 기다리던 것과 저장하던 중인 것까지 모두 적는다 */
 const flushSync = () => {
-  if (!saveTimer) return;
+  if (!dirty && !writing) return;
   clearTimeout(saveTimer);
-  fs.writeFileSync(`${STATE_FILE}.tmp`, JSON.stringify(state));
-  fs.renameSync(`${STATE_FILE}.tmp`, STATE_FILE);
+  writeSync(state);
 };
 
 /* ---------------- 실시간 (SSE) ---------------- */
@@ -153,7 +211,6 @@ const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 /* ---------------- 일정 검사 ---------------- */
 // 모양이 깨진 일정이 한 기기에서 올라와 모두의 화면을 망가뜨리지 않게, 화면이 꼭 필요로 하는 뼈대만 확인한다.
-const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const idList = (a) => Array.isArray(a) && a.every((x) => isObj(x) && typeof x.id === 'string' && x.id !== '');
 const placeList = (a) => idList(a) && a.every((p) => typeof p.name === 'string' && Number.isFinite(p.lat) && Number.isFinite(p.lng));
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -223,6 +280,40 @@ const proxyAI = async (req, res, rest, search) => {
     /* 사용자가 취소 */
   }
   res.end();
+};
+
+/* ---------------- 구글 지도 줄인 링크 ---------------- */
+
+// 휴대폰의 '공유'는 maps.app.goo.gl 같은 줄인 주소를 준다. 브라우저는 다른 사이트가 어디로 보내는지 볼 수 없어 서버가 대신 알아본다.
+// 구글 주소로만 요청하고, 옮겨 가는 주소만 읽을 뿐 페이지 내용은 받지 않는다.
+const G_SHORT = /^(?:maps\.app\.goo\.gl|goo\.gl|g\.co|share\.google)$/;
+const G_SITE = /^(?:(?:www|maps|consent)\.)?google\.(?:com|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$/;
+const linkCache = new Map();
+/** 긴 주소. 구글 지도 링크가 아니거나 없는 링크면 null, 구글에 연결하지 못하면 오류 */
+const expandMapsLink = async (start) => {
+  let next = start;
+  for (let hop = 0; next && hop < 6; hop++) {
+    let u;
+    try {
+      u = new URL(next);
+    } catch {
+      return null;
+    }
+    const short = G_SHORT.test(u.hostname);
+    if (u.protocol !== 'https:' || u.port || u.username || !(short || G_SITE.test(u.hostname))) return null;
+    if (u.hostname.startsWith('consent.')) {
+      next = u.searchParams.get('continue'); // 유럽 쿠키 동의 화면
+      continue;
+    }
+    // 장소가 적힌 긴 주소에 닿으면 더 열지 않는다
+    if (!short && (u.hostname.startsWith('maps.') || /^\/(?:maps|search)(?:\/|$)/.test(u.pathname))) return u.href;
+    const r = await fetch(u, { redirect: 'manual', signal: AbortSignal.timeout(8000) });
+    await r.body?.cancel();
+    const to = r.status >= 300 && r.status < 400 ? r.headers.get('location') : null;
+    if (r.status >= 500) throw new Error(`HTTP ${r.status}`);
+    next = to && new URL(to, u).href;
+  }
+  return null;
 };
 
 /* ---------------- 정적 파일 ---------------- */
@@ -486,6 +577,24 @@ const handle = async (req, res) => {
   }
 
   if (p.startsWith('/api/ai/')) return proxyAI(req, res, p.slice('/api/ai'.length), url.search);
+
+  // 구글 지도의 줄인 링크 → 긴 주소
+  if (p === '/api/maps-link' && req.method === 'GET') {
+    const from = url.searchParams.get('u') || '';
+    let to = linkCache.get(from);
+    if (!to) {
+      try {
+        to = from.length <= 2000 ? await expandMapsLink(from) : null;
+      } catch (e) {
+        console.error('maps-link', e.message);
+        return json(res, 502, { error: '구글에 연결하지 못했어요.' });
+      }
+      if (!to) return json(res, 404, { error: '열 수 없는 링크예요.' });
+      if (linkCache.size >= 500) linkCache.delete(linkCache.keys().next().value);
+      linkCache.set(from, to);
+    }
+    return json(res, 200, { url: to });
+  }
 
   // 구글 지도 키와 이번 달 사용량 (키는 브라우저에서 쓰는 지도용이라 입장한 사람에게만 준다)
   if (p === '/api/google' && req.method === 'GET') {

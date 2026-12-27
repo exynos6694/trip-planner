@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { CloudOff, Loader2 } from 'lucide-react';
+import type { Trip } from '../types';
+import { toast, useApp } from '../store';
 import { useSync, join } from '../lib/sync';
 import { getMe } from '../lib/me';
 import { nav } from '../hooks/useHash';
-import { clsx } from '../lib/utils';
+import { clsx, josa } from '../lib/utils';
 import { Modal } from './ui';
 
 /** 공유 모드 상태 표시 (함께 보는 중 / 저장 중 / 오프라인) */
@@ -20,7 +22,7 @@ export function SyncBadge({ className }: { className?: string }) {
         state === 'ok' && 'border-slate-300 text-slate-700 dark:border-slate-700 dark:text-slate-300',
         className,
       )}
-      title={state === 'off' ? '서버에 연결되지 않았어요. 고친 내용은 연결되면 저장돼요.' : `${getMe().name}(으)로 참여 중 · 고친 내용은 모두에게 바로 보여요`}
+      title={state === 'off' ? '서버에 연결되지 않았어요. 고친 내용은 연결되면 저장돼요.' : `${getMe().name}${josa(getMe().name, '으로/로')} 참여 중 · 고친 내용은 모두에게 바로 보여요`}
       onClick={() => nav('/settings')}
     >
       {state === 'off' ? <CloudOff size={12} /> : state === 'saving' ? <Loader2 size={12} className="animate-spin" /> : <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
@@ -29,8 +31,20 @@ export function SyncBadge({ className }: { className?: string }) {
   );
 }
 
-/** 삭제 확인 문구 (함께 쓰는 중이면 모두에게서 지워진다고 알린다) */
-export const deleteWarning = () => (useSync.getState().mode === 'shared' ? '\n함께 보는 모든 사람의 화면에서도 사라져요.' : '');
+/** 여행을 지울지 묻고 지운다. 지웠으면 true. 함께 쓰는 중이면 모두에게서 사라진다는 것과 되살리는 방법을 알린다 */
+export const askDelete = (trip: Trip) => {
+  const shared = useSync.getState().mode === 'shared';
+  const ok = confirm(
+    shared
+      ? `'${trip.title}' 여행을 지울까요?\n함께 보는 모든 사람의 화면에서도 사라져요. 30일 안에는 설정의 '지운 여행'에서 되살릴 수 있어요.`
+      : `'${trip.title}' 여행을 지울까요?`,
+  );
+  if (!ok) return false;
+  useApp.getState().deleteTrip(trip.id);
+  if (shared) toast("여행을 지웠어요. 설정의 '지운 여행'에서 되살릴 수 있어요.", 'info', { label: '설정', run: () => nav('/settings') });
+  else toast('여행을 지웠어요', 'info', { label: '되돌리기', run: () => useApp.getState().addTrip(trip) });
+  return true;
+};
 
 /** 추가한 사람 이름 */
 export function By({ name, className }: { name?: string; className?: string }) {
@@ -64,7 +78,7 @@ export function JoinGate() {
   };
 
   return (
-    <Modal open onClose={() => {}} title="함께 짜는 여행">
+    <Modal open ownBack onClose={() => {}} title="함께 짜는 여행">
       <form
         className="space-y-3"
         onSubmit={(e) => {

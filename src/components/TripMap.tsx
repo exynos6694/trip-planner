@@ -54,7 +54,7 @@ function CameraController({ points, fitKey }: { points: LatLng[]; fitKey: string
     }
     const b = new google.maps.LatLngBounds();
     pts.forEach((p) => b.extend(p));
-    map.fitBounds(b, { top: 140, bottom: 60, left: 40, right: 60 });
+    map.fitBounds(b, { top: 140, bottom: 60, left: 40, right: 72 });
   }, [map, fitKey, fitN]);
 
   useEffect(() => {

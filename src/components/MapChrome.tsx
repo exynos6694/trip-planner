@@ -2,6 +2,8 @@ import { useMemo } from 'react';
 import { Download, LocateFixed, Maximize2, X } from 'lucide-react';
 import type { Place, Trip } from '../types';
 import { toast, useUI } from '../store';
+import { useBackClose } from '../hooks/useBackClose';
+import { useIsDesktop } from '../hooks/useMedia';
 import { decodePolyline, type LatLng } from '../lib/geo';
 import { getLeg } from '../lib/schedule';
 import { useOfflineMap } from '../lib/offlineMap';
@@ -56,7 +58,8 @@ export function useMapModel(trip: Trip) {
     return trip.wishlist.find((x) => x.id === selectedPlaceId) ?? null;
   }, [preview, selectedPlaceId, trip]);
 
-  const fitKey = `${trip.id}|${selectedDay}|${fitPoints.length}`;
+  // 보는 날을 바꿀 때만 화면을 다시 맞춘다. 장소가 늘거나 줄 때마다 맞추면 친구가 고칠 때 내 지도가 튄다
+  const fitKey = `${trip.id}|${selectedDay}`;
   return { visibleDays, segments, fitPoints, selected, fitKey };
 }
 
@@ -80,6 +83,9 @@ const ctrlBtn =
 export default function MapChrome({ trip, selected, notice }: { trip: Trip; selected: Place | null; notice?: React.ReactNode }) {
   const { selectedDay, preview, nearby, nearbyLabel, set } = useUI();
   const offlineSaved = useOfflineMap((s) => !!s.meta[trip.id]);
+  const isDesktop = useIsDesktop();
+  // 휴대폰: 뒤로가기는 장소 카드와 검색 결과부터 닫는다
+  useBackClose(!isDesktop && (!!selected || nearby.length > 0), () => set({ preview: null, selectedPlaceId: null, nearby: [] }));
 
   return (
     <>

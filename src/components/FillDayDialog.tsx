@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Modal, Spinner } from './ui';
-import { toast, useApp } from '../store';
+import { toast, useApp, useUI } from '../store';
 import { aiConfigured, extractJSON, runAI } from '../lib/ai';
 import { fillDayPrompt, resolveMany, type AIPlace } from '../lib/prompts';
 import { absorbMoves } from '../lib/moves';
@@ -25,6 +25,7 @@ export default function FillDayDialog({ trip, dayIndex, onClose }: { trip: Trip;
     }
     const c = new AbortController();
     ac.current = c;
+    const dayId = trip.days[dayIndex].id;
     setBusy('AI가 장소를 고르는 중…');
     try {
       const { system, user } = fillDayPrompt(trip, dayIndex, req);
@@ -36,11 +37,13 @@ export default function FillDayDialog({ trip, dayIndex, onClose }: { trip: Trip;
       if (c.signal.aborted) return;
       const ok = resolved.filter(Boolean);
       updateTrip(trip.id, (t) => {
-        const day = t.days[dayIndex];
-        if (plan.title && !day.title) day.title = plan.title;
-        ok.forEach((p) => day.places.push({ ...p!, id: uid() }));
+        // 기다리는 사이 친구가 날짜를 줄여 그날이 없어졌으면 가고 싶은 곳에 둔다
+        const day = t.days.find((d) => d.id === dayId);
+        if (day && plan.title && !day.title) day.title = plan.title;
+        ok.forEach((p) => (day?.places ?? t.wishlist).push({ ...p!, id: uid() }));
         absorbMoves(t);
       });
+      useUI.getState().requestFit();
       toast(`${ok.length}곳을 추가했어요${resolved.length - ok.length ? ` (못 찾은 곳 ${resolved.length - ok.length})` : ''}`, 'success', {
         label: '실행취소',
         run: () => useApp.getState().undo(trip.id),
@@ -60,9 +63,8 @@ export default function FillDayDialog({ trip, dayIndex, onClose }: { trip: Trip;
         ac.current?.abort();
         onClose();
       }}
-      title={
-        <span>{dayIndex != null ? `${dayIndex + 1}일차 ` : ''}AI로 채우기</span>
-      }
+      confirmClose={!!busy && 'AI가 장소를 찾는 중이에요. 그만둘까요?'}
+      title={`${dayIndex != null ? `${dayIndex + 1}일차 ` : ''}AI로 채우기`}
       footer={
         <button className="btn-primary" onClick={run} disabled={!!busy}>
           {busy ? <Spinner /> : null} {busy ?? '추천받기'}

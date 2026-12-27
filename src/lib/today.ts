@@ -1,6 +1,7 @@
 /** 여행 중 화면: 지금 시각 기준으로 오늘 무엇을 할 차례인지 */
-import type { Reservation, Trip } from '../types';
+import type { Expense, Reservation, Trip } from '../types';
 import type { DaySchedule, Stop } from './schedule';
+import { parseDate } from './utils';
 
 export type NowStatus =
   | { kind: 'empty' }
@@ -17,6 +18,28 @@ export const nowStatus = (sch: DaySchedule, nowMin: number): NowStatus => {
   if (nowMin < stop.arrive) return { kind: 'before', stop, index, minutes: Math.round(stop.arrive - nowMin) };
   if (nowMin < stop.depart) return { kind: 'at', stop, index, minutes: Math.round(stop.depart - nowMin) };
   return { kind: 'late', stop, index, minutes: Math.round(nowMin - stop.depart) };
+};
+
+/**
+ * '다녀왔어요'를 누르지 않은 앞 장소들 때문에 지금 할 일이 밀려 있을 때.
+ * missed: 이미 지난 앞 장소들, stop: 시각으로 보면 지금 차례인 장소 (오늘 일정이 다 지났으면 없음)
+ */
+export const catchUp = (sch: DaySchedule, nowMin: number): { missed: Stop[]; stop?: Stop } | null => {
+  let due = -1;
+  sch.stops.forEach((s, i) => {
+    if (s.arrive <= nowMin) due = i;
+  });
+  const over = due === sch.stops.length - 1 && due >= 0 && nowMin >= sch.stops[due].depart;
+  const missed = sch.stops.slice(0, over ? due + 1 : Math.max(0, due)).filter((s) => !s.place.visited);
+  // 방금 지난 한 곳뿐이면 평소처럼 '다녀왔어요'를 누르면 된다
+  if (!missed.length || (over && missed.length === 1)) return null;
+  return { missed, stop: over ? undefined : sch.stops[due] };
+};
+
+/** 오늘 쓴 돈. 항공권·숙소처럼 떠나기 전에 미리 적어 둔 지출은 날짜가 오늘이어도 뺀다 */
+export const spentToday = (trip: Trip, date: string): Expense[] => {
+  const start = parseDate(trip.startDate).getTime();
+  return trip.expenses.filter((e) => e.date === date && !(e.createdAt < start));
 };
 
 export interface TodayReservation {

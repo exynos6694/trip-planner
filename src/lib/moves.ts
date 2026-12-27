@@ -62,13 +62,18 @@ JSON으로만:
   };
 };
 
-/** movesPrompt 결과를 그 날 일정에 적용. 적용한 구간 수를 돌려준다 */
-export const applyMoves = (t: Trip, dayIndex: number, moves: AIMoveItem[]) => {
+/**
+ * movesPrompt 결과를 그 날 일정에 적용. 적용한 구간 수를 돌려준다.
+ * asked: 물어볼 때의 장소 id 순서. 기다리는 사이 순서가 바뀐 구간은 엉뚱한 안내가 붙지 않게 건너뛴다
+ */
+export const applyMoves = (t: Trip, dayIndex: number, moves: AIMoveItem[], asked?: string[]) => {
   let n = 0;
-  const count = t.days[dayIndex]?.places.length ?? 0;
+  const places = t.days[dayIndex]?.places ?? [];
   for (const m of moves) {
-    const k = Number(m.from) - 1;
-    if (!(k >= 0 && k < count - 1) || typeof m.text !== 'string') continue;
+    const at = Number(m.from) - 1;
+    const k = asked ? places.findIndex((p) => p.id === asked[at]) : at;
+    if (!(k >= 0 && k < places.length - 1) || typeof m.text !== 'string') continue;
+    if (asked && places[k + 1].id !== asked[at + 1]) continue;
     if (setNote(t, dayIndex, k, m.text, m.mode as TravelMode, typeof m.min === 'number' ? m.min : undefined)) n++;
   }
   return n;

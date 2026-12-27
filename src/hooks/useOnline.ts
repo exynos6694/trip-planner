@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { today } from '../lib/utils';
 
 const subscribe = (cb: () => void) => {
   window.addEventListener('online', cb);
@@ -26,4 +27,19 @@ export const useNow = (everyMs = 30_000) => {
     };
   }, [everyMs]);
   return now;
+};
+
+/** 오늘 날짜(yyyy-mm-dd). 켜 둔 채 자정이 지나거나 다음 날 다시 열면 그때 화면을 새로 그린다 */
+export const useToday = () => {
+  const [date, setDate] = useState(today);
+  useEffect(() => {
+    const tick = () => setDate(today());
+    const id = setInterval(tick, 60_000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, []);
+  return date;
 };

@@ -3,10 +3,10 @@ import { X, Star, Plus, Heart, ExternalLink, Navigation, Phone, Globe, Clock, Tr
 import { By } from './SharedUI';
 import type { Place, Trip } from '../types';
 import { useUI, toast } from '../store';
-import { addPlace, defaultDayIndex, removePlace } from '../lib/actions';
+import { addPlace, defaultDayIndex, fillDetails, removePlace } from '../lib/actions';
 import { NEARBY_PRESETS, nearbyPlaces } from '../lib/places';
-import { enrichPlace, isEnriched } from '../lib/osm';
-import { findPlace } from '../lib/trip';
+import { enrichPlace } from '../lib/osm';
+import { findPlace, findSame } from '../lib/trip';
 import { addDays, CATEGORY_META, fmtDate, gmapsDirUrl, gmapsPlaceUrl, isJapan, parseDate, clsx } from '../lib/utils';
 import TabelogButton from './TabelogButton';
 import NaverBlogButton from './NaverBlogButton';
@@ -61,6 +61,8 @@ export default function PlaceCard({
 }) {
   const found = findPlace(trip, place.id);
   const isPreview = !found;
+  /** 새로 찾은 곳이 이미 일정이나 찜에 있으면 알려 준다 (넷이 같이 짜면 겹치기 쉽다) */
+  const same = isPreview ? findSame(trip, place) : null;
   const [day, setDay] = useState(() => defaultDayIndex(trip));
   const [imgOk, setImgOk] = useState(true);
   const date = found && found.dayIndex >= 0 ? addDays(trip.startDate, found.dayIndex) : undefined;
@@ -70,7 +72,7 @@ export default function PlaceCard({
 
   // 무료 지도: 미리보기 장소의 영업시간·전화·사진을 그때 불러온다
   useEffect(() => {
-    if (!isPreview || isEnriched(place.osmId)) return;
+    if (!isPreview || !place.osmId) return;
     let alive = true;
     setLoadingInfo(true);
     void enrichPlace(place).then((full) => {
@@ -93,6 +95,7 @@ export default function PlaceCard({
 
   const add = (d: number) => {
     const added = addPlace(trip.id, place, d);
+    fillDetails(trip.id, added);
     useUI.getState().set({ preview: null, selectedPlaceId: added.id, selectedDay: d >= 0 ? d : useUI.getState().selectedDay });
     onClose();
   };
@@ -136,6 +139,7 @@ export default function PlaceCard({
                 {found.dayIndex >= 0 ? `${found.dayIndex + 1}일차 · ${fmtDate(addDays(trip.startDate, found.dayIndex))}` : '가고 싶은 곳'}
               </span>
             )}
+            {same && <span className="font-semibold text-amber-600">{same.dayIndex >= 0 ? `이미 ${same.dayIndex + 1}일차에 있어요` : '이미 가고 싶은 곳에 있어요'}</span>}
           </p>
           {place.address && <p className="mt-1 line-clamp-1 text-xs text-slate-400">{place.address}</p>}
           {hoursToday && (

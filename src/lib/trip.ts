@@ -1,4 +1,5 @@
 import type { ChecklistItem, Day, Destination, Place, PlaceCategory, Trip, TravelMode } from '../types';
+import { haversine } from './geo';
 import { addDays, diffDays, today, uid } from './utils';
 
 export const DEFAULT_CHECKLIST: Record<string, string[]> = {
@@ -87,6 +88,14 @@ export const findPlace = (t: Trip, placeId: string) => {
   return null;
 };
 
+/** 여행에 이미 있는 같은 장소 (구글·OSM 번호가 같거나, 이름이 같고 150m 안) */
+export const findSame = (t: Trip, p: Place) => {
+  const same = (x: Place) =>
+    (!!p.placeId && x.placeId === p.placeId) || (!!p.osmId && x.osmId === p.osmId) || (x.name.trim() === p.name.trim() && haversine(x, p) < 150);
+  const hit = allPlaces(t).find(same);
+  return hit ? findPlace(t, hit.id) : null;
+};
+
 export const allPlaces = (t: Trip) => [...t.days.flatMap((d) => d.places), ...t.wishlist];
 
 export const cloneTrip = (t: Trip): Trip => {
@@ -111,7 +120,9 @@ export const cloneTrip = (t: Trip): Trip => {
   if (c.legNotes) c.legNotes = rekey(c.legNotes);
   if (c.fares) c.fares = rekey(c.fares);
   c.passes?.forEach((p) => {
-    p.id = uid();
+    const id = uid();
+    for (const e of c.expenses) if (e.srcId === p.id) e.srcId = id; // 이 패스를 적어 둔 지출
+    p.id = id;
     if (p.skip) p.skip = rekey(p.skip);
   });
   return c;
@@ -125,8 +136,8 @@ export const normalizeTrip = (raw: Partial<Trip>): Trip => {
     title: raw.title || '새 여행',
     emoji: raw.emoji,
     destination: raw.destination || { name: '', lat: 37.5665, lng: 126.978 },
-    startDate: raw.startDate || addDays(new Date().toISOString().slice(0, 10), 7),
-    endDate: raw.endDate || raw.startDate || addDays(new Date().toISOString().slice(0, 10), 9),
+    startDate: raw.startDate || addDays(today(), 7),
+    endDate: raw.endDate || raw.startDate || addDays(today(), 9),
     travelers: raw.travelers?.length ? raw.travelers : ['나'],
     localCurrency: raw.localCurrency || 'KRW',
     homeCurrency: raw.homeCurrency || 'KRW',
@@ -143,14 +154,18 @@ export const normalizeTrip = (raw: Partial<Trip>): Trip => {
       places: (d.places || []).map((p) => ({ ...p, id: p.id || uid(), duration: p.duration || 60, category: p.category || 'etc' })),
     })),
     wishlist: (raw.wishlist || []).map((p) => ({ ...p, id: p.id || uid(), duration: p.duration || 60, category: p.category || 'etc' })),
-    expenses: raw.expenses || [],
+    expenses: (raw.expenses || []).map((e) => ({ ...e, id: e.id || uid(), split: e.split || [] })),
+    settlements: raw.settlements,
     checklist: raw.checklist || defaultChecklist(),
     reservations: raw.reservations || [],
     notes: raw.notes || '',
     legs: raw.legs || {},
     legNotes: raw.legNotes || {},
+    passes: raw.passes,
+    fares: raw.fares,
     chat: raw.chat || [],
     coverUrl: raw.coverUrl,
+    createdBy: raw.createdBy,
     createdAt: raw.createdAt || now,
     updatedAt: raw.updatedAt || now,
   };

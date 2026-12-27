@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   X,
@@ -25,6 +25,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useToast } from '../store';
+import { useBackClose } from '../hooks/useBackClose';
+import { useDraft } from '../hooks/useDraft';
 import { clsx } from '../lib/utils';
 import type { PlaceCategory, ReservationKind, TravelMode } from '../types';
 
@@ -69,6 +71,12 @@ export function CategoryIcon({ category, size = 13, className }: { category: Pla
   return <I size={size} strokeWidth={1.8} className={className} />;
 }
 
+/** 열려 있는 대화상자들 (맨 뒤가 맨 위). Escape는 맨 위 것만 받는다 */
+const openModals: object[] = [];
+const lockScroll = (on: boolean) => {
+  document.body.style.overflow = on ? 'hidden' : '';
+};
+
 /** 데스크톱: 가운데 대화상자 / 모바일: 아래에서 올라오는 시트 */
 export function Modal({
   open,
@@ -77,6 +85,8 @@ export function Modal({
   children,
   footer,
   wide,
+  confirmClose,
+  ownBack,
 }: {
   open: boolean;
   onClose: () => void;
@@ -84,27 +94,50 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
+  /** 쓰던 내용이 있을 때의 확인 문구. 바깥을 누르거나 뒤로가기·Esc로 닫힐 때만 묻는다 (X·취소는 바로 닫힘) */
+  confirmClose?: string | false;
+  /** 뒤로가기를 따로 다루지 않는다 (주소로 열리는 창, 닫을 수 없는 창) */
+  ownBack?: boolean;
 }) {
+  const box = useRef<HTMLDivElement>(null);
+  const softClose = () => {
+    if (!confirmClose || confirm(confirmClose)) onClose();
+  };
+  const onEsc = useRef(softClose);
+  useEffect(() => {
+    onEsc.current = softClose;
+  });
+  useBackClose(open && !ownBack, softClose);
+
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const me = {};
+    openModals.push(me);
+    lockScroll(true);
+    // 뒤 화면에 남은 입력칸에서 빠져나온다 (휴대폰 자판이 창을 가리지 않고, 쓰던 메모도 이때 저장된다)
+    if (!box.current?.contains(document.activeElement)) box.current?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.isComposing && openModals[openModals.length - 1] === me) onEsc.current();
+    };
     window.addEventListener('keydown', onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     return () => {
       window.removeEventListener('keydown', onKey);
-      document.body.style.overflow = prev;
+      openModals.splice(openModals.indexOf(me), 1);
+      if (!openModals.length) lockScroll(false);
     };
-  }, [open, onClose]);
+  }, [open]);
+
   if (!open) return null;
   return createPortal(
-    <div className="fixed inset-0 z-[100] flex items-end justify-center sm:items-center sm:p-4">
-      <div className="anim-fade absolute inset-0 bg-slate-950/45" onClick={onClose} />
+    <div className="no-print fixed inset-0 z-[100] flex items-end justify-center sm:items-center sm:p-4">
+      <div className="anim-fade absolute inset-0 bg-slate-950/45" onClick={softClose} />
       <div
+        ref={box}
         role="dialog"
         aria-modal="true"
+        tabIndex={-1}
         className={clsx(
-          'anim-up relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900',
+          'anim-up relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl outline-none sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900',
           wide ? 'sm:max-w-2xl' : 'sm:max-w-lg',
         )}
       >
@@ -117,7 +150,7 @@ export function Modal({
         </div>
         <div className="scroll-thin flex-1 overflow-y-auto px-5 py-4">{children}</div>
         {footer && (
-          <div className="safe-bottom flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3 dark:border-slate-800 dark:bg-slate-950/40">
+          <div className="flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 dark:border-slate-800 dark:bg-slate-950/40">
             {footer}
           </div>
         )}
@@ -135,7 +168,7 @@ export function Toasts() {
   const items = useToast((s) => s.items);
   const remove = useToast((s) => s.remove);
   return createPortal(
-    <div className="pointer-events-none fixed inset-x-0 top-3 z-[200] flex flex-col items-center gap-2 px-3">
+    <div className="no-print pointer-events-none fixed inset-x-0 top-[calc(0.75rem+env(safe-area-inset-top))] z-[200] flex flex-col items-center gap-2 px-3" role="status">
       {items.map((t) => (
         <div
           key={t.id}
@@ -168,70 +201,95 @@ export function Toasts() {
   );
 }
 
-/** 간단한 드롭다운 메뉴 */
-export function Menu({
-  trigger,
-  items,
-  align = 'right',
-}: {
-  trigger: ReactNode;
-  items: ({ label: ReactNode; icon?: ReactNode; onClick: () => void; danger?: boolean; hidden?: boolean } | 'sep')[];
-  align?: 'left' | 'right';
-}) {
-  const [open, setOpen] = useState(false);
+type MenuItem = { label: ReactNode; icon?: ReactNode; onClick: () => void; danger?: boolean; hidden?: boolean } | 'sep';
+
+const MENU_W = 184;
+
+/** 누른 버튼 자리에 맞춘 메뉴 위치. 아래에 자리가 없으면 위로 연다 */
+const menuPlace = (r: DOMRect, align: 'left' | 'right', items: MenuItem[]): CSSProperties => {
+  const need = items.reduce((h, it) => h + (it === 'sep' ? 9 : it.hidden ? 0 : 36), 10);
+  const below = window.innerHeight - r.bottom - 12;
+  const above = r.top - 12;
+  const up = need > below && above > below;
+  const side =
+    align === 'right'
+      ? { right: Math.max(8, Math.min(window.innerWidth - r.right, window.innerWidth - MENU_W - 8)) }
+      : { left: Math.max(8, Math.min(r.left, window.innerWidth - MENU_W - 8)) };
+  return { ...side, ...(up ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 }), maxHeight: up ? above : below };
+};
+
+/** 간단한 드롭다운 메뉴. 카드 모서리에 잘리지 않게 화면 맨 위에 띄운다 */
+export function Menu({ trigger, items, align = 'right' }: { trigger: ReactNode; items: MenuItem[]; align?: 'left' | 'right' }) {
+  const [place, setPlace] = useState<CSSProperties | null>(null);
+  const open = place !== null;
   const ref = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const close = () => setPlace(null);
+  useBackClose(open, close);
   useEffect(() => {
     if (!open) return;
-    const h = (e: MouseEvent | TouchEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    const outside = (e: Event) => {
+      const n = e.target as Node;
+      if (!ref.current?.contains(n) && !list.current?.contains(n)) setPlace(null);
     };
-    document.addEventListener('mousedown', h);
-    document.addEventListener('touchstart', h);
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setPlace(null);
+    const hide = () => setPlace(null);
+    document.addEventListener('mousedown', outside);
+    document.addEventListener('touchstart', outside);
+    document.addEventListener('scroll', outside, true);
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', hide);
     return () => {
-      document.removeEventListener('mousedown', h);
-      document.removeEventListener('touchstart', h);
+      document.removeEventListener('mousedown', outside);
+      document.removeEventListener('touchstart', outside);
+      document.removeEventListener('scroll', outside, true);
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', hide);
     };
   }, [open]);
   return (
-    <div className="relative" ref={ref}>
+    <div ref={ref} onKeyDown={(e) => e.stopPropagation()}>
       <div
         onClick={(e) => {
           e.stopPropagation();
-          setOpen((o) => !o);
+          setPlace(open ? null : menuPlace(e.currentTarget.getBoundingClientRect(), align, items));
         }}
       >
         {trigger}
       </div>
-      {open && (
-        <div
-          className={clsx(
-            'anim-fade absolute z-50 mt-1 min-w-44 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl dark:border-slate-700 dark:bg-slate-900',
-            align === 'right' ? 'right-0' : 'left-0',
-          )}
-        >
-          {items.map((it, i) =>
-            it === 'sep' ? (
-              <div key={i} className="my-1 h-px bg-slate-200 dark:bg-slate-800" />
-            ) : it.hidden ? null : (
-              <button
-                key={i}
-                className={clsx(
-                  'flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm hover:bg-slate-100 dark:hover:bg-slate-800',
-                  it.danger ? 'text-rose-600 dark:text-rose-400' : 'text-slate-700 dark:text-slate-200',
-                )}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setOpen(false);
-                  it.onClick();
-                }}
-              >
-                {it.icon && <span className="text-slate-400">{it.icon}</span>}
-                {it.label}
-              </button>
-            ),
-          )}
-        </div>
-      )}
+      {open &&
+        createPortal(
+          <div
+            ref={list}
+            role="menu"
+            style={place}
+            className="no-print anim-fade scroll-thin fixed z-[120] min-w-46 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {items.map((it, i) =>
+              it === 'sep' ? (
+                <div key={i} className="my-1 h-px bg-slate-200 dark:bg-slate-800" />
+              ) : it.hidden ? null : (
+                <button
+                  key={i}
+                  role="menuitem"
+                  className={clsx(
+                    'flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm hover:bg-slate-100 dark:hover:bg-slate-800',
+                    it.danger ? 'text-rose-600 dark:text-rose-400' : 'text-slate-700 dark:text-slate-200',
+                  )}
+                  onClick={() => {
+                    close();
+                    it.onClick();
+                  }}
+                >
+                  {it.icon && <span className="text-slate-400">{it.icon}</span>}
+                  {it.label}
+                </button>
+              ),
+            )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
@@ -244,6 +302,54 @@ export function Empty({ icon, title, desc, action }: { icon?: ReactNode; title: 
       {desc && <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{desc}</p>}
       {action && <div className="mt-4">{action}</div>}
     </div>
+  );
+}
+
+interface CommitProps {
+  value: string | undefined;
+  /** 다 쓰고 칸을 벗어났을 때, 내가 고친 게 있을 때만 불린다. base는 쓰기 시작할 때의 글 */
+  onCommit: (next: string, base: string) => void;
+  className?: string;
+  placeholder?: string;
+  autoFocus?: boolean;
+  /** 저장할 게 있든 없든 칸을 벗어나면 불린다 (그때 칸에 있던 글과 함께) */
+  onDone?: (text: string) => void;
+}
+
+/** 칸을 벗어나면 저장되는 한 줄 입력. 쓰지 않는 동안에는 다른 사람이 고친 값을 따라간다 */
+export function CommitInput({ value, onCommit, onDone, className, ...rest }: CommitProps) {
+  const d = useDraft(value ?? '', onCommit);
+  return (
+    <input
+      {...rest}
+      className={clsx('input', className)}
+      value={d.text}
+      onChange={(e) => d.edit(e.target.value)}
+      onBlur={(e) => {
+        const text = e.target.value;
+        d.flush();
+        onDone?.(text);
+      }}
+      onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && e.currentTarget.blur()}
+    />
+  );
+}
+
+/** 칸을 벗어나면 저장되는 여러 줄 입력 */
+export function CommitTextarea({ value, onCommit, onDone, className, ...rest }: CommitProps) {
+  const d = useDraft(value ?? '', onCommit);
+  return (
+    <textarea
+      {...rest}
+      className={clsx('input', className)}
+      value={d.text}
+      onChange={(e) => d.edit(e.target.value)}
+      onBlur={(e) => {
+        const text = e.target.value;
+        d.flush();
+        onDone?.(text);
+      }}
+    />
   );
 }
 

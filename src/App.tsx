@@ -12,6 +12,7 @@ import type { Trip } from './types';
 import { fmtRange } from './lib/utils';
 import { initSync } from './lib/sync';
 import { JoinGate } from './components/SharedUI';
+import ShareIn from './components/ShareIn';
 import ErrorBoundary from './components/ErrorBoundary';
 
 declare global {
@@ -33,8 +34,8 @@ function useTheme() {
 
 function Router() {
   const path = useHash();
-  const [seg0, seg1, seg2] = path.split('/');
-  if (seg0 === 'trip' && seg1) return <TripPage id={seg1} tab={seg2} />;
+  const [seg0, seg1] = path.split('/');
+  if (seg0 === 'trip' && seg1) return <TripPage id={seg1} />;
   if (seg0 === 'settings') return <SettingsPage />;
   if (seg0 === 'import' && seg1) return <ImportPage data={path.slice('import/'.length)} />;
   if (seg0 === 'setup' && seg1) return <SetupPage data={path.slice('setup/'.length)} />;
@@ -47,7 +48,7 @@ function ImportPage({ data }: { data: string }) {
   const exists = useApp((s) => s.trips.some((t) => t.id === trip?.id));
   if (!trip) {
     return (
-      <Modal open onClose={() => nav('/')} title="공유 링크 오류">
+      <Modal open ownBack onClose={() => nav('/')} title="공유 링크 오류">
         <p className="text-sm">링크가 손상되었거나 잘렸어요. 링크 전체를 복사했는지 확인해 주세요.</p>
       </Modal>
     );
@@ -56,6 +57,7 @@ function ImportPage({ data }: { data: string }) {
   return (
     <Modal
       open
+      ownBack
       onClose={() => nav('/')}
       title="공유받은 여행"
       footer={
@@ -99,6 +101,7 @@ function SetupPage({ data }: { data: string }) {
   return (
     <Modal
       open
+      ownBack
       onClose={() => nav('/')}
       title="설정 가져오기"
       footer={
@@ -180,6 +183,7 @@ export default function App() {
         <Router />
       </ErrorBoundary>
       <JoinGate />
+      <ShareIn />
       <Toasts />
     </MapsGate>
   );

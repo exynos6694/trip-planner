@@ -5,7 +5,7 @@ import { toast, useApp, useUI } from '../store';
 import { aiConfigured, runAI, PROVIDER_META } from '../lib/ai';
 import { chatSystem, parsePlacesBlocks, QUICK_PROMPTS, resolveAIPlace, type AIPlace } from '../lib/prompts';
 import { addPlace, defaultDayIndex } from '../lib/actions';
-import { CATEGORY_META, uid, clsx } from '../lib/utils';
+import { CATEGORY_META, josa, uid, clsx } from '../lib/utils';
 import { Markdown, Spinner } from './ui';
 import { nav } from '../hooks/useHash';
 
@@ -78,25 +78,27 @@ export default function ChatPanel({ trip, onClose }: { trip: Trip; onClose: () =
 
   return (
     <div className="flex h-full flex-col bg-white dark:bg-slate-900">
-      <div className="safe-top flex items-center gap-2.5 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
-        <div className="min-w-0 flex-1">
-          <p className="display text-[17px]">여행 비서</p>
-          <p className="truncate text-[11px] text-slate-500">
-            {ready ? `${PROVIDER_META[settings.aiProvider].label} · ${settings.aiModels[settings.aiProvider]}` : 'API 키 필요'}
-          </p>
-        </div>
-        {trip.chat.length > 0 && (
-          <button
-            className="icon-btn"
-            title="대화 지우기"
-            onClick={() => confirm('대화 내용을 모두 지울까요?') && updateTrip(trip.id, (t) => void (t.chat = []), { undoable: false })}
-          >
-            <Trash2 size={17} />
+      <div className="safe-top border-b border-slate-200 dark:border-slate-800">
+        <div className="flex items-center gap-2.5 px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <p className="display text-[17px]">여행 비서</p>
+            <p className="truncate text-[11px] text-slate-500">
+              {ready ? `${PROVIDER_META[settings.aiProvider].label} · ${settings.aiModels[settings.aiProvider]}` : 'API 키 필요'}
+            </p>
+          </div>
+          {trip.chat.length > 0 && (
+            <button
+              className="icon-btn"
+              title="대화 지우기"
+              onClick={() => confirm('대화 내용을 모두 지울까요?') && updateTrip(trip.id, (t) => void (t.chat = []), { undoable: false })}
+            >
+              <Trash2 size={17} />
+            </button>
+          )}
+          <button className="icon-btn" onClick={onClose} aria-label="닫기">
+            <X size={19} />
           </button>
-        )}
-        <button className="icon-btn" onClick={onClose} aria-label="닫기">
-          <X size={19} />
-        </button>
+        </div>
       </div>
 
       <div className="scroll-thin flex-1 space-y-4 overflow-y-auto px-4 py-4">
@@ -248,7 +250,7 @@ function SuggestedPlace({ trip, p }: { trip: Trip; p: AIPlace }) {
           setBusy(true);
           try {
             const place = await resolve();
-            if (!place) return toast(`'${p.name}'을(를) 지도에서 찾지 못했어요`, 'error');
+            if (!place) return toast(`'${p.name}'${josa(p.name, '을/를')} 지도에서 찾지 못했어요`, 'error');
             addPlace(trip.id, place, target);
             setAdded(true);
           } finally {

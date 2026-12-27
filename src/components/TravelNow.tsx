@@ -1,29 +1,40 @@
 import { useMemo, useState } from 'react';
-import { Check, CheckCircle2, Copy, Download, Languages, LocateFixed, Map as MapIcon, TriangleAlert, WifiOff } from 'lucide-react';
+import { Check, CheckCheck, CheckCircle2, Copy, Download, Languages, LocateFixed, Map as MapIcon, Plus, SkipForward, Ticket, TriangleAlert, Wallet, WifiOff } from 'lucide-react';
 import type { Place, Trip } from '../types';
-import { toast, useUI } from '../store';
+import { openExpense, toast, useApp, useUI } from '../store';
 import { useNow, useOnline } from '../hooks/useOnline';
-import { updatePlace } from '../lib/actions';
+import { movePlace, updatePlace } from '../lib/actions';
 import { progressOf } from '../lib/checklist';
+import { newExpense, passesToday } from '../lib/expense';
 import { weatherInfo, type DayWeather } from '../lib/external';
 import { haversine } from '../lib/geo';
 import { getMe } from '../lib/me';
+import { expenseHome } from '../lib/money';
 import { offlineStale, useOfflineMap } from '../lib/offlineMap';
-import { computeDay } from '../lib/schedule';
+import { computeDay, noteKey } from '../lib/schedule';
 import { useSync } from '../lib/sync';
 import { quickLocalName } from '../lib/tabelog';
-import { nowStatus, todayReservations } from '../lib/today';
-import { addDays, copyText, dDay, diffDays, fmtDate, fmtDistance, fmtDuration, fmtMin, gmapsDirUrl, isJapan, MODE_META, RESERVATION_META, today, clsx } from '../lib/utils';
+import { catchUp, nowStatus, spentToday, todayReservations } from '../lib/today';
+import { addDays, copyText, dDay, diffDays, fmtDate, fmtDistance, fmtDuration, fmtMin, fmtMoney, gmapsDirUrl, isJapan, josa, MODE_META, RESERVATION_META, today, clsx } from '../lib/utils';
+import { findPlace } from '../lib/trip';
 import { todayHours } from './PlaceCard';
+import ReceiptButton from './ReceiptButton';
 import { CategoryIcon, Modal, ModeIcon, ReservationIcon } from './ui';
 
+interface Props {
+  trip: Trip;
+  weather: Record<string, DayWeather>;
+  onShowOnMap: (p: Place) => void;
+  onOpenBudget: () => void;
+}
+
 /** 여행 전: 출발까지 남은 날 / 여행 중: 지금 할 일·오늘 남은 일정·오늘 예약 */
-export default function TravelNow({ trip, weather, onShowOnMap }: { trip: Trip; weather: Record<string, DayWeather>; onShowOnMap: (p: Place) => void }) {
+export default function TravelNow({ trip, weather, onShowOnMap, onOpenBudget }: Props) {
   const now = useNow();
   const d = dDay(trip.startDate, trip.endDate);
   if (d.state === 'upcoming') return <Upcoming trip={trip} />;
   if (d.state !== 'ongoing') return null;
-  return <Ongoing trip={trip} weather={weather} onShowOnMap={onShowOnMap} now={now} />;
+  return <Ongoing trip={trip} weather={weather} onShowOnMap={onShowOnMap} onOpenBudget={onOpenBudget} now={now} />;
 }
 
 function Upcoming({ trip }: { trip: Trip }) {
@@ -50,7 +61,7 @@ function Upcoming({ trip }: { trip: Trip }) {
   );
 }
 
-function Ongoing({ trip, weather, onShowOnMap, now }: { trip: Trip; weather: Record<string, DayWeather>; onShowOnMap: (p: Place) => void; now: Date }) {
+function Ongoing({ trip, weather, onShowOnMap, onOpenBudget, now }: Props & { now: Date }) {
   const online = useOnline();
   const myLocation = useUI((s) => s.myLocation);
   const offlineMeta = useOfflineMap((s) => s.meta[trip.id]);
@@ -66,12 +77,18 @@ function Ongoing({ trip, weather, onShowOnMap, now }: { trip: Trip; weather: Rec
 
   const nowMin = now.getHours() * 60 + now.getMinutes();
   const st = nowStatus(sch, nowMin);
+  const behind = st.kind === 'late' ? catchUp(sch, nowMin) : null;
+  const passes = passesToday(trip, idx);
+  const spent = spentToday(trip, date);
   const w = weather[date];
   const visited = sch.stops.filter((s) => s.place.visited).length;
   const current = st.kind === 'before' || st.kind === 'at' || st.kind === 'late' ? st : null;
   const place = current?.stop.place;
   // 이 장소로 오는 구간 (앞 장소 → 이 장소)
   const legIn = current && current.index > 0 ? sch.stops[current.index - 1].leg : undefined;
+  // 산 패스로 타는 구간인지 (패스 창에서 체크를 끈 구간은 뺀다)
+  const legPass =
+    current && legIn?.mode === 'TRANSIT' ? passes.find(({ pass }) => !pass.skip?.[noteKey(sch.stops[current.index - 1].place, current.stop.place)]) : undefined;
   const rest = current ? sch.stops.slice(current.index + 1) : [];
   const hours = place ? todayHours(place, date) : null;
   const far = place && myLocation ? haversine(myLocation, place) : null;
@@ -95,6 +112,23 @@ function Ongoing({ trip, weather, onShowOnMap, now }: { trip: Trip; weather: Rec
   const markVisited = (p: Place) => {
     updatePlace(trip.id, p.id, { visited: true });
     toast(`'${p.name}' 다녀왔어요`, 'success', { label: '되돌리기', run: () => updatePlace(trip.id, p.id, { visited: false }) });
+  };
+
+  const undo = () => useApp.getState().undo(trip.id);
+  const markMissed = () => {
+    if (!behind) return;
+    const ids = behind.missed.map((s) => s.place.id);
+    useApp.getState().updateTrip(trip.id, (t) => {
+      for (const id of ids) {
+        const f = findPlace(t, id);
+        if (f) f.place.visited = true;
+      }
+    });
+    toast(`${ids.length}곳을 다녀온 걸로 표시했어요`, 'success', { label: '되돌리기', run: undo });
+  };
+  const skip = (p: Place) => {
+    movePlace(trip.id, p.id, -1);
+    toast(`'${p.name}'${josa(p.name, '을/를')} 가고 싶은 곳으로 옮겼어요`, 'info', { label: '되돌리기', run: undo });
   };
 
   const headline =
@@ -143,6 +177,16 @@ function Ongoing({ trip, weather, onShowOnMap, now }: { trip: Trip; weather: Rec
         </div>
       )}
 
+      {passes.length > 0 && (
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-4 pt-2 text-xs text-slate-600 dark:text-slate-300">
+          {passes.map(({ pass, nth, of }) => (
+            <span key={pass.id} className="flex items-center gap-1">
+              <Ticket size={13} className="shrink-0 text-slate-400" /> <b className="font-semibold">{pass.name || '교통패스'}</b> {of > 1 ? `${of}일 중 ${nth}일째` : '오늘 하루'}
+            </span>
+          ))}
+        </p>
+      )}
+
       {current && place ? (
         <div className="p-4 pt-3">
           <p className={clsx('text-xs font-semibold', current.kind === 'late' ? 'text-amber-700 dark:text-amber-300' : 'text-brand-600 dark:text-brand-400')}>{headline}</p>
@@ -167,6 +211,7 @@ function Ongoing({ trip, weather, onShowOnMap, now }: { trip: Trip; weather: Rec
                 <b>{sch.stops[current.index - 1].place.name}</b>에서 {MODE_META[legIn.mode].label} {fmtDuration(legIn.durationSec / 60)}
                 {legIn.source !== 'ai' && legIn.distanceM > 0 && ` · ${fmtDistance(legIn.distanceM)}`}
                 {legIn.note?.text && <span className="mt-0.5 block text-violet-700 dark:text-violet-300">{legIn.note.text}</span>}
+                {legPass && <span className="mt-0.5 block font-semibold">{legPass.pass.name || '교통패스'}{josa(legPass.pass.name || '교통패스', '으로/로')} 타요</span>}
               </span>
             </p>
           )}
@@ -175,6 +220,18 @@ function Ongoing({ trip, weather, onShowOnMap, now }: { trip: Trip; weather: Rec
               <TriangleAlert size={13} className="shrink-0" /> {x}
             </p>
           ))}
+          {behind && (
+            <button
+              className="mt-2.5 flex w-full items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-left text-xs text-amber-900 hover:border-amber-500 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+              onClick={markMissed}
+            >
+              <CheckCheck size={16} className="shrink-0" />
+              <span>
+                지난 {behind.missed.length}곳을 <b>다녀온 걸로 표시</b>
+                {behind.stop ? `하고 '${behind.stop.place.name}'${josa(behind.stop.place.name, '으로/로')} 넘어가기` : '하고 오늘 일정 마치기'}
+              </span>
+            </button>
+          )}
           <div className="mt-3 grid grid-cols-2 gap-2">
             <a className="btn-primary" href={gmapsDirUrl([place], legIn?.mode ?? trip.defaultMode)} target="_blank" rel="noreferrer">
               <ModeIcon mode={legIn?.mode ?? trip.defaultMode} size={15} /> 길찾기
@@ -195,11 +252,27 @@ function Ongoing({ trip, weather, onShowOnMap, now }: { trip: Trip; weather: Rec
                 <Languages size={13} /> 현지어로 보여주기
               </button>
             )}
+            <button className="chip text-xs" onClick={() => skip(place)} title="오늘은 안 가고 가고 싶은 곳으로 옮겨 둬요">
+              <SkipForward size={13} /> 건너뛰기
+            </button>
           </div>
         </div>
       ) : (
         <p className="p-4 text-sm text-slate-500">{st.kind === 'done' ? '오늘 일정을 모두 마쳤어요. 수고했어요!' : '오늘은 일정이 없어요. 자유롭게 즐기세요!'}</p>
       )}
+
+      <div className="flex items-center gap-1.5 border-t border-slate-100 px-4 py-2 dark:border-slate-800">
+        <button className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs text-slate-500" onClick={onOpenBudget}>
+          <Wallet size={14} className="shrink-0" />
+          <span className="truncate">
+            오늘 쓴 돈 <b className="text-slate-800 dark:text-slate-100">{fmtMoney(spent.reduce((n, e) => n + expenseHome(trip, e), 0), trip.homeCurrency)}</b>
+          </span>
+        </button>
+        <ReceiptButton trip={trip} className="chip shrink-0 text-xs" />
+        <button className="chip shrink-0 text-xs" onClick={() => openExpense(newExpense(trip))}>
+          <Plus size={13} /> 지출 적기
+        </button>
+      </div>
 
       {rest.length > 0 && (
         <div className="border-t border-slate-100 px-4 py-2.5 dark:border-slate-800">

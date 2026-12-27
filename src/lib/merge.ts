@@ -1,13 +1,17 @@
+import { mergeText } from './text';
+
 /**
  * 3-way 병합: 같은 여행을 두 사람이 동시에 고쳤을 때 (공통 조상 base, 내 것 mine, 서버 것 theirs)
  * - 객체는 키별로, id가 있는 배열(장소·일차·경비 등)은 항목별로 합친다.
- * - 같은 값을 둘 다 바꿨으면 내 것을 쓴다. 한쪽이 지운 항목은 지운다(중복 방지).
+ * - 같은 값을 둘 다 바꿨으면 내 것을 쓴다. 메모는 줄 단위로 합쳐 둘 다 남긴다. 한쪽이 지운 항목은 지운다(중복 방지).
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type J = any;
 
 const isObj = (v: J): v is Record<string, J> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const same = (a: J, b: J) => a === b || JSON.stringify(a) === JSON.stringify(b);
+/** 줄글로 쓰는 칸 (여행 메모, 일차 메모, 장소·지출·예약 메모) */
+const TEXT_KEYS = new Set(['notes', 'note', 'memo']);
 const idArray = (a: J) => Array.isArray(a) && a.length > 0 && a.every((x) => isObj(x) && typeof x.id === 'string');
 
 export function merge3<T>(base: T, mine: T, theirs: T): T {
@@ -24,7 +28,10 @@ function m3(base: J, mine: J, theirs: J): J {
     for (const k of new Set([...Object.keys(mine), ...Object.keys(theirs)])) {
       const inM = k in mine;
       const inT = k in theirs;
-      if (inM && inT) out[k] = m3(b[k], mine[k], theirs[k]);
+      if (inM && inT) {
+        const text = TEXT_KEYS.has(k) && typeof mine[k] === 'string' && typeof theirs[k] === 'string';
+        out[k] = text ? mergeText(typeof b[k] === 'string' ? b[k] : '', mine[k], theirs[k]) : m3(b[k], mine[k], theirs[k]);
+      }
       // 한쪽에만 있는 키: 상대가 지웠는데 내가(또는 상대가) 바꾸지 않았다면 지운 쪽을 따른다
       else if (inM) {
         if (!(k in b && same(b[k], mine[k]))) out[k] = mine[k];

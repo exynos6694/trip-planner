@@ -1,5 +1,6 @@
 import { toast, useApp, useUI } from '../store';
 import type { Place, Trip } from '../types';
+import { enrichPlace } from './osm';
 import { findPlace } from './trip';
 import { absorbMoves } from './moves';
 import { dDay, diffDays, today, uid } from './utils';
@@ -7,7 +8,8 @@ import { dDay, diffDays, today, uid } from './utils';
 const store = () => useApp.getState();
 
 export const addPlace = (tripId: string, place: Place, dayIndex: number, opts?: { silent?: boolean; index?: number }) => {
-  const p: Place = { ...place, id: uid() };
+  const p: Place & { _wikidata?: string } = { ...place, id: uid() };
+  delete p._wikidata; // 검색 결과에만 붙는 임시 값
   store().updateTrip(tripId, (t) => {
     const list = dayIndex >= 0 ? t.days[dayIndex]?.places : t.wishlist;
     if (!list) return;
@@ -22,6 +24,26 @@ export const addPlace = (tripId: string, place: Place, dayIndex: number, opts?: 
     });
   }
   return p;
+};
+
+const DETAIL_KEYS = ['address', 'hours', 'periods', 'website', 'phone', 'photoUrl', 'summary'] as const;
+/** 상세를 다 불러오기 전에 넣은 장소: 영업시간·연락처·사진이 도착하면 비어 있는 칸만 채운다 */
+export const fillDetails = (tripId: string, p: Place) => {
+  if (!p.osmId) return;
+  void enrichPlace(p).then((full) => {
+    const now = store().trips.find((t) => t.id === tripId);
+    const cur = now && findPlace(now, p.id)?.place;
+    const missing = cur ? DETAIL_KEYS.filter((k) => cur[k] == null && full[k] != null) : [];
+    if (!missing.length) return;
+    store().updateTrip(
+      tripId,
+      (t) => {
+        const f = findPlace(t, p.id);
+        if (f) for (const k of missing) Object.assign(f.place, { [k]: full[k] });
+      },
+      { undoable: false },
+    );
+  });
 };
 
 export const removePlace = (tripId: string, placeId: string) => {

@@ -3,8 +3,9 @@
  * 송금 완료는 금액과 함께 따로 적어 두고(trip.settlements) 잔액에서 뺀다.
  * 그래서 송금 뒤에 지출이 더 생기면 차액만 다시 '보낼 돈'으로 나온다.
  */
-import type { Settlement, Trip } from '../types';
+import type { Expense, Settlement, Trip } from '../types';
 import { expenseHome } from './money';
+import { strangersOf } from './people';
 import { fmtMoney, fmtRange } from './utils';
 
 export interface Transfer {
@@ -29,12 +30,20 @@ export const settlementsOf = (t: Trip): Settlement[] =>
   Array.isArray(t.settlements) ? t.settlements.filter((s) => s && typeof s.id === 'string' && typeof s.from === 'string' && typeof s.to === 'string' && Number.isFinite(s.amount)) : [];
 
 export const settle = (t: Trip) => {
-  const people: Record<string, PersonSum> = Object.fromEntries(t.travelers.map((n) => [n, { name: n, paid: 0, share: 0 }]));
-  const bal: Record<string, number> = Object.fromEntries(t.travelers.map((n) => [n, 0]));
+  // 일행에서 빠진 이름이 지출에 남아 있어도 그 돈이 조용히 사라지지 않게 함께 계산한다
+  const strangers = strangersOf(t);
+  const names = [...t.travelers, ...strangers.map((x) => x.name)];
+  const people: Record<string, PersonSum> = Object.fromEntries(names.map((n) => [n, { name: n, paid: 0, share: 0 }]));
+  const bal: Record<string, number> = Object.fromEntries(names.map((n) => [n, 0]));
+  /** 결제한 사람이나 나눠 낼 사람이 비어 있어 계산하지 못한 지출 */
+  const skipped: Expense[] = [];
   for (const e of t.expenses) {
     const v = expenseHome(t, e);
-    const split = e.split.filter((n) => n in bal);
-    if (!e.paidBy || !(e.paidBy in bal) || !split.length) continue;
+    const { split } = e;
+    if (!e.paidBy || !split.length) {
+      skipped.push(e);
+      continue;
+    }
     bal[e.paidBy] += v;
     people[e.paidBy].paid += v;
     for (const n of split) {
@@ -62,7 +71,7 @@ export const settle = (t: Trip) => {
     if (creditors[j].v < EPS) j++;
   }
   for (const n in bal) if (Math.abs(bal[n]) < EPS) bal[n] = 0;
-  return { bal, people: Object.values(people), transfers, done };
+  return { bal, people: Object.values(people), transfers, done, strangers, skipped };
 };
 
 /** 보낼 돈 하나를 송금 완료로 적는다 (immer 초안에 쓴다) */
@@ -80,10 +89,11 @@ export const unmarkPaid = (t: Trip, id: string) => {
 /** 카카오톡 등에 붙여 넣을 정산 문구 */
 export const settleText = (t: Trip): string => {
   const H = (n: number) => fmtMoney(n, t.homeCurrency);
-  const { people, transfers, done } = settle(t);
+  const { people, transfers, done, skipped } = settle(t);
   const total = t.expenses.reduce((s, e) => s + expenseHome(t, e), 0);
   const lines = [`[${t.title} 정산]`, `${fmtRange(t.startDate, t.endDate)} · ${t.travelers.length}명`, `총 지출 ${H(total)}`, '', '사람별 (결제한 돈 / 내 몫)'];
   for (const p of people) lines.push(`· ${p.name}: ${H(p.paid)} / ${H(p.share)}`);
+  if (skipped.length) lines.push(`· 결제한 사람이나 나눌 사람이 없어 빠진 지출 ${skipped.length}건`);
   lines.push('');
   if (transfers.length) {
     lines.push('보낼 돈');

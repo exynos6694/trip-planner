@@ -107,6 +107,8 @@ export interface Expense {
   split: string[];
   date: string;
   memo?: string;
+  /** 교통패스·예약에서 옮겨 적은 지출이면 그 id */
+  srcId?: string;
   createdAt: number;
   by?: string;
 }
